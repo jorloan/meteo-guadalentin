@@ -5117,6 +5117,25 @@ HTML_BASE = """<!DOCTYPE html>
 <script>
 (function(){
   var INTERVALO=5*60*1000,RECARGA_COMPLETA=60*60*1000,tInicioSesion=Date.now(),timer=null;
+  // Aviso de datos antiguos: si el último dato publicado tiene más de UMBRAL_VIEJO min,
+  // se muestra una franja arriba (la actualización automática puede haberse parado).
+  var UMBRAL_VIEJO=30;
+  function comprobarFrescura(){
+    try{
+      var u=historyData&&historyData.length?historyData[historyData.length-1].timestamp:null;
+      var el=document.getElementById('aviso-viejo');
+      var min=u?Math.round((Date.now()-new Date(u).getTime())/60000):null;
+      if(min===null||isNaN(min)||min<=UMBRAL_VIEJO){ if(el) el.style.display='none'; return; }
+      if(!el){
+        el=document.createElement('div'); el.id='aviso-viejo';
+        el.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#b45309;color:#fff;font:600 13px system-ui,sans-serif;padding:6px 10px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.3)';
+        document.body.appendChild(el);
+      }
+      var t=min>=120?(Math.round(min/6)/10)+' h':min+' min';
+      el.textContent='⚠ Datos sin actualizar desde hace '+t+'. Puede haber un retraso en las fuentes.';
+      el.style.display='block';
+    }catch(e){ console.error('comprobarFrescura():',e); }
+  }
   function actualizarDatos(){
     if(document.visibilityState==='hidden') return;
     if(Date.now()-tInicioSesion>=RECARGA_COMPLETA){location.reload();return;}
@@ -5127,6 +5146,7 @@ HTML_BASE = """<!DOCTYPE html>
         historyData=sinDesactivadas(datos);
         historia24hCargada=true; // este refresco ya trae el histórico completo
         render();
+        comprobarFrescura();
         if(vistaActual==='zona'&&!zonaBuscando) renderZona();
       }).catch(function(e){ console.error('actualizarDatos():',e); });
   }
@@ -5135,6 +5155,8 @@ HTML_BASE = """<!DOCTYPE html>
     if(document.visibilityState==='visible'){actualizarDatos();programar();}
     else clearTimeout(timer);
   });
+  comprobarFrescura();
+  setInterval(comprobarFrescura,60000);
   programar();
 })();
 </script>

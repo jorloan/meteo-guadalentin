@@ -5,58 +5,78 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
+# Una sola ejecución a la vez: si una tarda más de 5 min, la siguiente espera
+# (GitHub solo guarda la más reciente en cola) en vez de pisarse y chocar al subir.
+concurrency:
+  group: actualizar-meteo
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
 jobs:
   actualizar-meteo:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - name: Checkout repositorio
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Sincronizar historial
-        run: git config pull.rebase false && git pull origin main --no-edit || true
-
       - name: Verificar y rellenar historial
         run: python3 check_historial.py || python3 fix_historial.py
 
-      - name: Descargar estaciones Sencrop (Comunidad de Regantes)
+      # El navegador de Playwright (Sencrop) pesa ~150 MB: se guarda en caché
+      # para no bajarlo en cada ejecución.
+      - name: Caché del navegador de Playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-v1
+
+      - name: Preparar Playwright
         continue-on-error: true
-        env:
-          SENCROP_USER: ${{ secrets.SENCROP_USER }}
-          SENCROP_PASSWORD: ${{ secrets.SENCROP_PASSWORD }}
         run: |
           pip install playwright
           playwright install --with-deps chromium
-          python3 sencrop_descargar.py
 
-      - name: Descargar estaciones CHS (SAIH Segura)
-        continue-on-error: true
-        run: python3 chs_descargar.py
-
-      - name: Descargar estaciones IMIDA (SIAM)
-        continue-on-error: true
-        run: python3 imida_descargar.py
-
-      - name: Descargar estaciones AEMET
-        continue-on-error: true
+      # Las cuatro fuentes se descargan a la vez (antes, una detrás de otra).
+      # Cada una es tolerante a fallos: si una falla se conserva su última
+      # descarga buena y las demás siguen.
+      - name: Descargar fuentes (Sencrop, CHS, IMIDA, AEMET) en paralelo
         env:
+          SENCROP_USER: ${{ secrets.SENCROP_USER }}
+          SENCROP_PASSWORD: ${{ secrets.SENCROP_PASSWORD }}
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
-        run: python3 aemet_descargar.py
+        run: |
+          for s in sencrop chs imida aemet; do
+            ( timeout 240 python3 ${s}_descargar.py || echo "::warning::Fallo o tiempo agotado en ${s}_descargar.py" ) &
+          done
+          wait
 
       - name: Ejecutar mapa
         run: python3 mapa_totana.py
 
+      # Si falla la subida se reintenta (rebase, quedándose con lo recién generado)
+      # y, si sigue fallando, la ejecución se marca en rojo en vez de ocultar el error.
       - name: Publicar cambios
         run: |
           git config --local user.email "meteo-bot@lya-agricola.com"
           git config --local user.name "Meteo Bot"
           git add -A
-          git commit -m "Meteo $(date +'%Y-%m-%d %H:%M')" || true
-          git push || true
+          git commit -m "Meteo $(date +'%Y-%m-%d %H:%M')" || { echo "Sin cambios que publicar"; exit 0; }
+          for intento in 1 2 3 4; do
+            if git push; then exit 0; fi
+            echo "::warning::Fallo al subir (intento $intento); se reintenta"
+            sleep $((intento * 5))
+            git pull --rebase -X theirs origin main || git rebase --abort
+          done
+          echo "::error::No se pudo publicar tras 4 intentos"
+          exit 1

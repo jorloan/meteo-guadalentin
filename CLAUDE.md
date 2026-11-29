@@ -161,7 +161,11 @@ Cumulative DSV per station since the start of the season (March). Each entry tra
 - **Trigger:** `*/5 * * * *` (every 5 minutes) + `workflow_dispatch`
 - **Commit bot:** `meteo-bot@lya-agricola.com` / `Meteo Bot`
 - **Commit message format:** `Meteo YYYY-MM-DD HH:MM`
-- Both `git commit` and `git push` use `|| true` — failures are silently ignored to prevent blocking the cycle
+- `concurrency` group (one run at a time, the next waits), `timeout-minutes: 12`, shallow checkout, Playwright browser cached
+- The four downloads (Sencrop, CHS, IMIDA, AEMET) run **in parallel**, each with `timeout 240` and tolerant of failure (last good JSON is kept)
+- Publishing: no commit if nothing changed; `git push` is retried 4 times (`pull --rebase -X theirs`) and the run goes **red** if it still fails (before, `|| true` hid push failures — Nov 2026 the cron stopped firing every 5 min and nobody noticed)
+- GitHub's `schedule` is best-effort and can skip runs under load; for a reliable 5-min cadence trigger `workflow_dispatch` from an external scheduler (cron-job.org, Cloudflare Worker) with a fine-grained token (Actions: write on this repo)
+- Frontend stale-data banner (`comprobarFrescura()`, `UMBRAL_VIEJO` = 30 min): shows an orange strip at the top when the latest `history_24h` snapshot is older than the threshold
 
 Two additional workflow files exist at root level (`actualizar.yml`, `update-meteo.yml`) as 15-min and hourly variants. The canonical one is `.github/workflows/actualizar.yml`.
 
