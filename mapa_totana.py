@@ -5160,6 +5160,7 @@ HTML_BASE = """<!DOCTYPE html>
   programar();
 })();
 </script>
+<script src="/viento_capa.js?v=1"></script>
 </body>
 </html>"""
 
