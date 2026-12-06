@@ -152,6 +152,8 @@ async function cargarRelieve() {
 let raiz = null, renderer, escena, camara, controles, suelo, columnasFuertes, columnasDebiles, gotas, matGotas;
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, cacheFrames = new Map();
 let abierta = false;
+// Página de prueba fuera de la web: los tiles se leen de meteoguadalentin.com (GitHub Pages da CORS)
+let BASE_DATOS = '', SIN_CERRAR = false;
 
 function crearDom() {
   raiz = document.createElement('div');
@@ -360,7 +362,7 @@ async function datosFrame(fr) {
     const W = px1 - px0, H = py1 - py0;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
     const cx = cv.getContext('2d', { willReadFrequently: true });
-    await Promise.all(fr.tiles.map(([x, y]) => cargarImg(`radar_tiles/${fr.epoch}/${x}_${y}.png`, false)
+    await Promise.all(fr.tiles.map(([x, y]) => cargarImg(`${BASE_DATOS}radar_tiles/${fr.epoch}/${x}_${y}.png`, !!BASE_DATOS)
       .then(im => cx.drawImage(im, x * 256 - px0, y * 256 - py0)).catch(() => {})));
     const d = cx.getImageData(0, 0, W, H).data;
     const celdas = [];
@@ -465,7 +467,7 @@ function alternarPlay() {
 
 async function cargarFrames() {
   try {
-    const r = await fetch('radar_tiles/manifest.json?v=' + Date.now());
+    const r = await fetch(BASE_DATOS + 'radar_tiles/manifest.json?v=' + Date.now());
     const todos = await r.json();
     const lim = Date.now() / 1000 - VENTANA_H * 3600;
     frames = (todos || []).filter(f => f.epoch >= lim && f.tiles && f.tiles.length);
@@ -487,10 +489,11 @@ function bucle(t) {
 }
 function alTeclado(e) { if (e.key === 'Escape') cerrar(); }
 
-export function abrir() {
+export function abrir(opciones) {
   if (abierta) return;
+  if (opciones) { BASE_DATOS = opciones.base || ''; SIN_CERRAR = !!opciones.sinCerrar; }
   abierta = true;
-  if (!raiz) { crearDom(); crearEscena(); cargarSuelo(); }
+  if (!raiz) { crearDom(); crearEscena(); cargarSuelo(); if (SIN_CERRAR) raiz.querySelector('[data-a=cerrar]').style.display = 'none'; }
   else { raiz.style.display = ''; ajustar(); }
   cacheFrames = new Map();  // datos frescos en cada apertura
   msg('⏳ Cargando radar…');
@@ -500,7 +503,7 @@ export function abrir() {
   document.addEventListener('keydown', alTeclado);
 }
 export function cerrar() {
-  if (!abierta) return;
+  if (!abierta || SIN_CERRAR) return;
   abierta = false;
   pararPlay();
   cancelAnimationFrame(anim);

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Prueba · Radar de lluvia 3D · Meteo Guadalentín</title>
+<style>html,body{margin:0;height:100%;background:#0b1220;color:#e6edf3;font-family:system-ui,sans-serif}</style>
+</head>
+<body>
+<!-- Página de prueba del radar 3D, independiente de la web. Lee los datos de radar
+     de meteoguadalentin.com, así que se puede abrir desde cualquier sitio
+     (p. ej. https://raw.githack.com/jorloan/meteo-guadalentin/radar-3d/prueba-radar3d.html). -->
+<script type="module">
+  import { abrir } from './radar3d.js?v=1';
+  abrir({ base: 'https://meteoguadalentin.com/', sinCerrar: true });
+</script>
+</body>
+</html>
