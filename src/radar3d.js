@@ -3,14 +3,19 @@
    Fuente: los mismos tiles de RainViewer que archiva mapa_totana.py en
    radar_tiles/ (mismo origen, sin problemas de CORS, hasta 48 h atrás).
    Cada píxel del radar se decodifica a dBZ a partir de la paleta
-   «Universal Blue» (esquema 2 de RainViewer) y se dibuja como una columna:
-     · la base está a una altura fija («base de la nube»),
-     · la altura de la columna crece con la intensidad del eco,
-     · el color es el mismo del radar 2D (los ecos débiles, como nube gris
-       translúcida).
-   Debajo de los ecos de lluvia caen gotas (nieve: copos blancos lentos);
-   el número de gotas de cada celda es proporcional a la intensidad de lluvia
-   estimada con Marshall-Palmer (Z = 200·R^1.6).
+   «Universal Blue» (esquema 2 de RainViewer); la rejilla de dBZ se suaviza
+   (desenfoque gaussiano) y se dibuja como una masa nubosa continua:
+     · una superficie de arriba que sube más cuanto más intensa es la
+       precipitación y otra de abajo (la base de la nube) que baja un poco,
+     · color del radar 2D aclarado hacia blanco; los ecos débiles, nube gris
+       translúcida que se desvanece en los bordes.
+   Debajo de la nube caen gotas (nieve: copos blancos lentos); el número de
+   gotas es proporcional a la intensidad de lluvia (Marshall-Palmer,
+   Z = 200·R^1.6).
+   Modo «🚶 Bajo la lluvia»: cámara a ras de suelo, se camina o vuela con los
+   botones / teclado y se mira arrastrando; alrededor de la cámara cae una
+   lluvia local con la intensidad del radar en ese punto, y la niebla se
+   cierra cuanto más llueve.
    El suelo es la ortofoto de Esri con el relieve real (tiles Terrarium de
    AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él.
 
@@ -20,9 +25,8 @@
 */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
-  PlaneGeometry, BoxGeometry, MeshLambertMaterial, Mesh, InstancedMesh,
-  Object3D, BufferGeometry, BufferAttribute, ShaderMaterial, LineSegments, CanvasTexture,
-  SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending,
+  PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
+  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
@@ -33,15 +37,18 @@ const LAT0 = 37.77, LON0 = -1.53;                // Totana: centro de la escena
 const KX = 111.32 * Math.cos(LAT0 * Math.PI / 180), KZ = 110.57; // km por grado
 const Z_RADAR = 7;                               // zoom de los tiles archivados
 const EXAG_RELIEVE = 4;                          // relieve ×4 (en km de escena)
-const BASE_NUBE = 7.5;                           // altura de la base de los ecos
-const ALTO_MAX = 20;                             // altura extra para ~60 dBZ
+const BASE_NUBE = 7.5;                           // altura media de la base de la nube
+const ALTO_MAX = 16;                             // espesor extra para ~60 dBZ
 const DBZ_MIN = 5;                               // por debajo: no se dibuja
 const DBZ_GOTAS = 15;                            // desde aquí caen gotas
 const VENTANA_H = 3;                             // horas de animación
 
 const MOVIL = matchMedia('(max-width: 768px)').matches || /Mobi|Android/i.test(navigator.userAgent);
-const PASO = MOVIL ? 3 : 2;                      // píxeles de radar por columna
-const MAX_GOTAS = MOVIL ? 3500 : 10000;
+const PASO = MOVIL ? 2 : 1;                      // píxeles de radar por vértice de la nube
+const RADIO_SUAVE = MOVIL ? 2 : 4;               // radio del suavizado (en vértices)
+const MAX_GOTAS = MOVIL ? 3500 : 10000;          // lluvia vista desde arriba
+const MAX_GOTAS_CERCA = MOVIL ? 2500 : 6000;     // lluvia alrededor de la cámara (a pie)
+const CAJA_CERCA = 3;                            // lado de la caja de lluvia local (km de escena)
 
 const xDe = lon => (lon - LON0) * KX;
 const zDe = lat => -(lat - LAT0) * KZ;
@@ -148,10 +155,38 @@ async function cargarRelieve() {
   } catch (e) { relieve = null; }
 }
 
+/* ── Rejilla fija de la nube (todos los frames son zoom 7) ──────── */
+const PX0 = Math.floor(pxDeLon(LON_MIN, Z_RADAR)), PX1 = Math.ceil(pxDeLon(LON_MAX, Z_RADAR));
+const PY0 = Math.floor(pyDeLat(LAT_MAX, Z_RADAR)), PY1 = Math.ceil(pyDeLat(LAT_MIN, Z_RADAR));
+const W_PX = PX1 - PX0, H_PX = PY1 - PY0;
+const GW = Math.floor(W_PX / PASO), GH = Math.floor(H_PX / PASO), NG = GW * GH;
+const NODO_X = new Float32Array(NG), NODO_Z = new Float32Array(NG), NODO_SUELO = new Float32Array(NG);
+for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+  const k = j * GW + i;
+  NODO_X[k] = xDe(lonDePx(PX0 + (i + 0.5) * PASO, Z_RADAR));
+  NODO_Z[k] = zDe(latDePy(PY0 + (j + 0.5) * PASO, Z_RADAR));
+}
+const LADO = (NODO_X[1] - NODO_X[0]);              // separación entre vértices (km de escena)
+const SIN_ECO = -15;                               // dBZ para «no hay eco»
+
+// Espesor de la nube y altura de su base según la intensidad suavizada
+function espesor(d) {
+  if (d < DBZ_MIN) return 0;
+  const f = Math.min(1, (d - DBZ_MIN) / 6);         // los bordes se afinan hasta cero
+  return f * (0.5 + Math.max(0, d - DBZ_MIN) / (60 - DBZ_MIN) * ALTO_MAX);
+}
+// Ondulación fija para que la superficie parezca algodonosa y no un plano
+const onda = (x, z) => 0.5 + 0.25 * Math.sin(x * 0.9 + Math.sin(z * 0.37) * 2) + 0.25 * Math.sin(z * 0.8 + Math.sin(x * 0.29) * 2.3);
+const baseEn = (k, e) => BASE_NUBE - e * 0.22;
+const cimaEn = (k, e) => BASE_NUBE + e * (0.7 + 0.25 * onda(NODO_X[k], NODO_Z[k]));
+
 /* ── Estado de la vista ─────────────────────────────────────────── */
-let raiz = null, renderer, escena, camara, controles, suelo, columnasFuertes, columnasDebiles, gotas, matGotas;
-let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, cacheFrames = new Map();
-let abierta = false;
+let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca;
+let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
+let abierta = false, campoActual = null;
+let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
+const teclas = new Set(), botones = new Set();
+const FONDO_ALTO = new Color(0x0b1220), FONDO_LLUVIA = new Color(0x3b4656), FONDO_SECO = new Color(0x7d93ad);
 // Página de prueba fuera de la web: los tiles se leen de meteoguadalentin.com (GitHub Pages da CORS)
 let BASE_DATOS = '', SIN_CERRAR = false;
 
@@ -160,14 +195,15 @@ function crearDom() {
   raiz.id = 'r3d';
   raiz.innerHTML = `
   <style>
-    #r3d{position:fixed;inset:0;z-index:7000;background:#0b1220;color:#e6edf3;font-family:inherit}
+    #r3d{position:fixed;inset:0;z-index:2147483000;background:#0b1220;color:#e6edf3;font-family:inherit}
     #r3d canvas{display:block;width:100%;height:100%;touch-action:none}
     #r3d .r3-bar{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:8px;padding:8px 10px;
       padding-top:calc(8px + env(safe-area-inset-top));background:linear-gradient(#0b1220ee,#0b122000);flex-wrap:wrap}
     #r3d .r3-t{font-weight:700;font-size:.95rem;margin-right:auto}
     #r3d button{background:rgba(255,255,255,.08);color:#e6edf3;border:1px solid rgba(255,255,255,.18);border-radius:8px;
-      padding:6px 10px;font-size:.85rem;cursor:pointer;min-height:34px}
+      padding:6px 10px;font-size:.85rem;cursor:pointer;min-height:34px;-webkit-user-select:none;user-select:none;touch-action:none}
     #r3d button:hover{background:rgba(255,255,255,.16)}
+    #r3d button.on{background:rgba(59,130,246,.45);border-color:#60a5fa}
     #r3d .r3-pie{position:absolute;left:0;right:0;bottom:0;padding:8px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));
       background:linear-gradient(#0b122000,#0b1220ee);display:flex;flex-direction:column;gap:6px}
     #r3d .r3-tl{display:flex;align-items:center;gap:8px}
@@ -179,13 +215,32 @@ function crearDom() {
     #r3d .r3-esc span{flex:1}
     #r3d .r3-msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0b1220dd;padding:10px 14px;
       border-radius:10px;font-size:.9rem;pointer-events:none}
+    #r3d .r3-pad{position:absolute;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
+      grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,52px);gap:6px}
+    #r3d.a-pie .r3-pad{display:grid}
+    #r3d .r3-pad button{font-size:1.25rem;padding:0;min-height:52px;background:rgba(11,18,32,.55)}
+    #r3d .r3-aqui{position:absolute;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
+      background:#0b1220cc;padding:6px 10px;border-radius:8px;font-size:.8rem;line-height:1.4}
+    #r3d.a-pie .r3-aqui{display:block}
+    @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem}
+      #r3d .r3-aqui{bottom:calc(240px + env(safe-area-inset-bottom));right:12px;left:auto}}
   </style>
   <div class="r3-bar">
-    <span class="r3-t">🧊 Radar de lluvia 3D</span>
-    <button type="button" data-a="vista" title="Volver a la vista inicial">🎯 Centrar</button>
-    <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕ Cerrar</button>
+    <span class="r3-t">🌧 Radar de lluvia 3D</span>
+    <button type="button" data-a="pie" title="Bajar al suelo y moverse bajo la lluvia">🚶 Bajo la lluvia</button>
+    <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
+    <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
   <div class="r3-msg">⏳ Cargando radar…</div>
+  <div class="r3-aqui"></div>
+  <div class="r3-pad">
+    <button type="button" data-m="sube" title="Subir (E)">⤴</button>
+    <button type="button" data-m="ade" title="Avanzar (W / ↑)">⬆</button>
+    <button type="button" data-m="baja" title="Bajar (Q)">⤵</button>
+    <button type="button" data-m="izq" title="Izquierda (A / ←)">⬅</button>
+    <button type="button" data-m="atr" title="Retroceder (S / ↓)">⬇</button>
+    <button type="button" data-m="der" title="Derecha (D / →)">➡</button>
+  </div>
   <div class="r3-pie">
     <div class="r3-tl">
       <button type="button" data-a="play" title="Animar las últimas ${VENTANA_H} h">▶</button>
@@ -193,9 +248,11 @@ function crearDom() {
       <span class="r3-hora">--:--</span>
     </div>
     <div class="r3-esc" title="Intensidad del eco (dBZ)"></div>
-    <div class="r3-ley">Altura y color = intensidad del eco del radar: cuanto más fuerte la precipitación, más alta la columna.
-      Gris translúcido: ecos débiles (nube, llovizna). Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia.
-      Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para girar, rueda o pellizco para acercar</span>.</div>
+    <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
+      Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Relieve exagerado ×${EXAG_RELIEVE}.
+      Arrastra para girar, rueda o pellizco para acercar</span>.</div>
+    <div class="r3-ley r3-ley-pie" style="display:none">A pie bajo la lluvia: arrastra para mirar alrededor y muévete con las flechas
+      <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
   </div>`;
   document.body.appendChild(raiz);
   const esc = raiz.querySelector('.r3-esc');
@@ -206,8 +263,16 @@ function crearDom() {
   raiz.addEventListener('click', e => {
     const a = e.target.closest('button')?.dataset.a;
     if (a === 'cerrar') cerrar();
-    else if (a === 'vista') vistaInicial();
+    else if (a === 'vista') { if (aPie) alternarPie(); vistaInicial(); }
     else if (a === 'play') alternarPlay();
+    else if (a === 'pie') alternarPie();
+  });
+  // Botones de movimiento: se mueven mientras se mantienen pulsados
+  raiz.querySelectorAll('[data-m]').forEach(b => {
+    const m = b.dataset.m;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); botones.add(m); b.setPointerCapture?.(e.pointerId); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => b.addEventListener(t, () => botones.delete(m)));
+    b.addEventListener('contextmenu', e => e.preventDefault());
   });
   raiz.querySelector('input[type=range]').addEventListener('input', e => { pararPlay(); irAFrame(+e.target.value); });
 }
@@ -219,6 +284,27 @@ function colorDe(dbz, nieve) {
         || PALETA.find(c => c[4] === Math.min(65, Math.round(dbz)) && c[3] === 255);
   return new Color().setRGB(p[0] / 255, p[1] / 255, p[2] / 255, SRGBColorSpace);
 }
+// Colores de la nube precalculados por dBZ entero (aclarados hacia blanco, como nube)
+const BLANCO_NUBE = new Color(0xe9edf3), GRIS_NUBE = new Color(0xb9c0cb);
+const TABLA_NUBE = { lluvia: [], nieve: [] };
+for (let d = -15; d <= 70; d++) {
+  for (const tipo of ['lluvia', 'nieve']) {
+    const c = d < 15 ? GRIS_NUBE.clone().lerp(BLANCO_NUBE, Math.max(0, (d - 5) / 10) * 0.4)
+                     : colorDe(d, tipo === 'nieve').lerp(BLANCO_NUBE, Math.max(0.12, 0.4 - (d - 15) / 80));
+    TABLA_NUBE[tipo][d + 15] = c;
+  }
+}
+// La paleta del radar salta de golpe (p. ej. azul → amarillo a 35 dBZ): se suaviza la tabla
+// (media de ±4 dBZ) para que el color cambie en degradado y no en dientes de sierra.
+for (const tipo of ['lluvia', 'nieve']) {
+  const t = TABLA_NUBE[tipo], s = t.map((_, i) => {
+    const c = new Color(0, 0, 0); let n = 0;
+    for (let k = Math.max(0, i - 4); k <= Math.min(t.length - 1, i + 4); k++) { c.r += t[k].r; c.g += t[k].g; c.b += t[k].b; n++; }
+    return c.multiplyScalar(1 / n);
+  });
+  TABLA_NUBE[tipo] = s;
+}
+const colorNube = (d, nieve) => TABLA_NUBE[nieve ? 'nieve' : 'lluvia'][Math.max(0, Math.min(85, Math.round(d) + 15))];
 
 /* ── Escena ─────────────────────────────────────────────────────── */
 function crearEscena() {
@@ -227,15 +313,16 @@ function crearEscena() {
   renderer.outputColorSpace = SRGBColorSpace;
   raiz.insertBefore(renderer.domElement, raiz.firstChild);
   escena = new Scene();
-  escena.background = new Color(0x0b1220);
+  escena.background = FONDO_ALTO.clone();
   escena.fog = new Fog(0x0b1220, 260, 520);
   camara = new PerspectiveCamera(50, 1, 0.5, 2000);
+  camara.rotation.order = 'YXZ';
   controles = new OrbitControls(camara, renderer.domElement);
   controles.enableDamping = true;
   controles.maxPolarAngle = Math.PI * 0.47;
   controles.minDistance = 15; controles.maxDistance = 420;
-  escena.add(new HemisphereLight(0xdde8ff, 0x334155, 1.6));
-  const sol = new DirectionalLight(0xffffff, 1.4); sol.position.set(-80, 140, 60); escena.add(sol);
+  escena.add(new HemisphereLight(0xdde8ff, 0x334155, 1.7));
+  const sol = new DirectionalLight(0xffffff, 1.3); sol.position.set(-80, 140, 60); escena.add(sol);
 
   // Suelo provisional (se sustituye cuando llegan ortofoto y relieve)
   const w = xDe(LON_MAX) - xDe(LON_MIN), h = zDe(LAT_MIN) - zDe(LAT_MAX);
@@ -244,16 +331,56 @@ function crearEscena() {
   suelo.position.set((xDe(LON_MAX) + xDe(LON_MIN)) / 2, 0, (zDe(LAT_MIN) + zDe(LAT_MAX)) / 2);
   escena.add(suelo);
 
-  // Columnas: una malla instanciada opaca (lluvia) y otra translúcida (nube/llovizna)
-  const caja = new BoxGeometry(1, 1, 1); caja.translate(0, 0.5, 0);
-  const maxCol = Math.ceil(pxDeLon(LON_MAX, Z_RADAR) - pxDeLon(LON_MIN, Z_RADAR)) * Math.ceil(pyDeLat(LAT_MIN, Z_RADAR) - pyDeLat(LAT_MAX, Z_RADAR)) / (PASO * PASO) + 64;
-  columnasFuertes = new InstancedMesh(caja, new MeshLambertMaterial({ color: 0xffffff }), Math.ceil(maxCol));
-  columnasDebiles = new InstancedMesh(caja, new MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, depthWrite: false }), Math.ceil(maxCol));
-  columnasFuertes.count = columnasDebiles.count = 0;
-  columnasFuertes.frustumCulled = columnasDebiles.frustumCulled = false;
-  escena.add(columnasFuertes, columnasDebiles);
+  crearNube();
+  crearGotas();
+  crearGotasCerca();
 
-  // Gotas: segmentos que cae el shader (la CPU no mueve nada por frame)
+  // Pueblos de referencia (tamaño fijo en pantalla, sirven igual desde arriba que a pie)
+  [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
+   ['Mazarrón', 37.599, -1.314], ['Águilas', 37.406, -1.583], ['Cartagena', 37.606, -0.986], ['Pto. Lumbreras', 37.563, -1.810],
+   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]]
+    .forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+
+  // Mirar arrastrando (solo a pie; desde arriba manda OrbitControls)
+  let arrastre = null;
+  const lienzo = renderer.domElement;
+  lienzo.addEventListener('pointerdown', e => { if (aPie) { arrastre = { x: e.clientX, y: e.clientY }; lienzo.setPointerCapture(e.pointerId); } });
+  lienzo.addEventListener('pointermove', e => {
+    if (!aPie || !arrastre) return;
+    const f = 2.4 / Math.max(300, lienzo.clientHeight);
+    yaw += (e.clientX - arrastre.x) * f; pitch += (e.clientY - arrastre.y) * f;
+    pitch = Math.max(-1.35, Math.min(1.35, pitch));
+    arrastre = { x: e.clientX, y: e.clientY };
+  });
+  ['pointerup', 'pointercancel'].forEach(t => lienzo.addEventListener(t, () => { arrastre = null; }));
+
+  window.addEventListener('resize', ajustar);
+  ajustar();
+  vistaInicial();
+}
+
+// Malla de la nube: dos superficies (cima y base) sobre la misma rejilla
+function crearNube() {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(NG * 2 * 3), 3));
+  g.setAttribute('color', new BufferAttribute(new Float32Array(NG * 2 * 4), 4));
+  const idx = new Uint32Array((GW - 1) * (GH - 1) * 12);
+  let n = 0;
+  for (let j = 0; j < GH - 1; j++) for (let i = 0; i < GW - 1; i++) {
+    const a = j * GW + i, b = a + 1, c = a + GW, d = c + 1;
+    idx[n++] = a; idx[n++] = c; idx[n++] = b; idx[n++] = b; idx[n++] = c; idx[n++] = d;                 // cima
+    idx[n++] = NG + a; idx[n++] = NG + b; idx[n++] = NG + c; idx[n++] = NG + b; idx[n++] = NG + d; idx[n++] = NG + c; // base
+  }
+  g.setIndex(new BufferAttribute(idx, 1));
+  nube = new Mesh(g, new MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: DoubleSide }));
+  nube.frustumCulled = false;
+  nube.renderOrder = 2;
+  nube.visible = false;
+  escena.add(nube);
+}
+
+// Gotas vistas desde arriba: segmentos que cae el shader (la CPU no mueve nada por fotograma)
+function crearGotas() {
   matGotas = new ShaderMaterial({
     transparent: true, depthWrite: false, blending: AdditiveBlending,
     uniforms: { uT: { value: 0 } },
@@ -282,16 +409,49 @@ function crearEscena() {
   gotas = new LineSegments(g, matGotas);
   gotas.frustumCulled = false;
   escena.add(gotas);
+}
 
-  // Pueblos de referencia
-  [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
-   ['Mazarrón', 37.599, -1.314], ['Águilas', 37.406, -1.583], ['Cartagena', 37.606, -0.986], ['Pto. Lumbreras', 37.563, -1.810],
-   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]]
-    .forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
-
-  window.addEventListener('resize', ajustar);
-  ajustar();
-  vistaInicial();
+// Lluvia alrededor de la cámara, para el modo a pie. Las gotas viven en una caja
+// que acompaña a la cámara (se repliegan con mod), así siempre llueve cerca.
+function crearGotasCerca() {
+  matCerca = new ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uT: { value: 0 }, uCam: { value: [0, 0, 0] }, uNieve: { value: 0 }, uLargo: { value: 0.06 } },
+    vertexShader: `
+      attribute vec3 aOff; attribute float aVel; attribute float aExtremo;
+      uniform float uT; uniform vec3 uCam; uniform float uNieve; uniform float uLargo; varying float vA;
+      const float B = ${CAJA_CERCA.toFixed(1)};
+      void main(){
+        vec3 p;
+        p.xz = uCam.xz + mod(aOff.xz - uCam.xz + B * 0.5, B) - B * 0.5;
+        float vel = uNieve > 0.5 ? aVel * 0.08 : aVel;
+        p.y = uCam.y + B * 0.5 - mod(aOff.y + uT * vel, B);
+        if (uNieve > 0.5) p.x += sin(uT * 1.3 + aOff.y * 9.0) * 0.03;
+        p.y += aExtremo * (uNieve > 0.5 ? 0.006 : uLargo);
+        float dist = length(p - uCam);
+        vA = (aExtremo > 0.5 ? 0.05 : 0.55) * (1.0 - smoothstep(B * 0.3, B * 0.5, dist));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: `
+      varying float vA; uniform float uNieve;
+      void main(){ vec3 c = uNieve > 0.5 ? vec3(1.0) : vec3(0.78, 0.86, 0.97); gl_FragColor = vec4(c, vA); }`,
+  });
+  const g = new BufferGeometry();
+  const n = MAX_GOTAS_CERCA * 2;
+  const off = new Float32Array(n * 3), vel = new Float32Array(n), ext = new Float32Array(n);
+  for (let k = 0; k < MAX_GOTAS_CERCA; k++) {
+    const x = Math.random() * CAJA_CERCA, y = Math.random() * CAJA_CERCA, z = Math.random() * CAJA_CERCA, v = 1.6 + Math.random() * 0.8;
+    for (let e = 0; e < 2; e++) { const q = k * 2 + e; off.set([x, y, z], q * 3); vel[q] = v; ext[q] = e; }
+  }
+  g.setAttribute('position', new BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('aOff', new BufferAttribute(off, 3));
+  g.setAttribute('aVel', new BufferAttribute(vel, 1));
+  g.setAttribute('aExtremo', new BufferAttribute(ext, 1));
+  g.setDrawRange(0, 0);
+  gotasCerca = new LineSegments(g, matCerca);
+  gotasCerca.frustumCulled = false;
+  gotasCerca.visible = false;
+  escena.add(gotasCerca);
 }
 
 function etiqueta(texto, lat, lon) {
@@ -301,10 +461,10 @@ function etiqueta(texto, lat, lon) {
   c.lineWidth = 6; c.strokeStyle = 'rgba(11,18,32,.9)'; c.strokeText(texto, 128, 32);
   c.fillStyle = '#fff'; c.fillText(texto, 128, 32);
   const tx = new CanvasTexture(cv); tx.colorSpace = SRGBColorSpace;
-  const s = new Sprite(new SpriteMaterial({ map: tx, depthTest: false, transparent: true }));
-  s.scale.set(16, 4, 1);
+  const s = new Sprite(new SpriteMaterial({ map: tx, depthTest: false, transparent: true, sizeAttenuation: false }));
+  s.scale.set(0.16, 0.04, 1);
   s.userData = { lat, lon };
-  s.position.set(xDe(lon), 2.5, zDe(lat));
+  s.position.set(xDe(lon), 0.3, zDe(lat));
   s.renderOrder = 10;
   return s;
 }
@@ -321,13 +481,105 @@ function vistaInicial() {
   controles.update();
 }
 
+/* ── Modo a pie ─────────────────────────────────────────────────── */
+function alternarPie() {
+  aPie = !aPie;
+  raiz.classList.toggle('a-pie', aPie);
+  raiz.querySelector('[data-a=pie]').textContent = aPie ? '🛰 Vista aérea' : '🚶 Bajo la lluvia';
+  raiz.querySelector('.r3-ley-alto').style.display = aPie ? 'none' : '';
+  raiz.querySelector('.r3-ley-pie').style.display = aPie ? '' : 'none';
+  controles.enabled = !aPie;
+  gotasCerca.visible = aPie;
+  botones.clear();
+  if (aPie) {
+    // Se baja donde mira la vista aérea, mirando en la misma dirección
+    const t = controles.target;
+    const dx = t.x - camara.position.x, dz = t.z - camara.position.z;
+    yaw = Math.atan2(-dx, -dz); pitch = 0.12;
+    alturaOjo = 0.25;
+    // Se aterriza donde más llueve a menos de ~30 km de ese punto (si llueve en algún sitio)
+    let x = t.x, z = t.z;
+    if (campoActual) {
+      let mejor = DBZ_GOTAS - 0.01;
+      for (let k = 0; k < NG; k++) {
+        const dd = campoActual.campo[k];
+        if (dd <= mejor) continue;
+        if ((NODO_X[k] - t.x) ** 2 + (NODO_Z[k] - t.z) ** 2 > 900) continue;
+        mejor = dd; x = NODO_X[k]; z = NODO_Z[k];
+      }
+    }
+    camara.position.set(x, sueloEn(x, z) + alturaOjo, z);
+    camara.near = 0.01; camara.far = 600; camara.fov = 65;
+  } else {
+    camara.near = 0.5; camara.far = 2000; camara.fov = 50;
+    escena.fog.color.set(0x0b1220); escena.fog.near = 260; escena.fog.far = 520;
+    escena.background.copy(FONDO_ALTO);
+    const p = camara.position;
+    controles.target.set(p.x, 4, p.z);
+    camara.position.set(p.x - 20, 70, p.z + 90);
+    controles.update();
+  }
+  camara.updateProjectionMatrix();
+}
+const sueloEn = (x, z) => alturaEn(-z / KZ + LAT0, x / KX + LON0);
+// dBZ suavizado y nieve en un punto de la escena (del frame que se ve)
+function ecoEn(x, z) {
+  if (!campoActual) return { d: SIN_ECO, nieve: false };
+  const i = Math.round((x - NODO_X[0]) / LADO), j = Math.round((z - NODO_Z[0]) / (NODO_Z[GW] - NODO_Z[0]));
+  if (i < 0 || j < 0 || i >= GW || j >= GH) return { d: SIN_ECO, nieve: false };
+  const k = j * GW + i;
+  return { d: campoActual.campo[k], nieve: !!campoActual.nieve[k], k };
+}
+
+function moverAPie(dt) {
+  const rapido = teclas.has('shift') ? 3 : 1;
+  const altura = Math.max(0.05, camara.position.y - sueloEn(camara.position.x, camara.position.z));
+  const v = (0.6 + altura * 0.6) * rapido * dt;  // más rápido cuanto más alto se vuela
+  const ade = (teclas.has('w') || teclas.has('arrowup') || botones.has('ade') ? 1 : 0) - (teclas.has('s') || teclas.has('arrowdown') || botones.has('atr') ? 1 : 0);
+  const lat = (teclas.has('d') || teclas.has('arrowright') || botones.has('der') ? 1 : 0) - (teclas.has('a') || teclas.has('arrowleft') || botones.has('izq') ? 1 : 0);
+  const sube = (teclas.has('e') || teclas.has('pageup') || botones.has('sube') ? 1 : 0) - (teclas.has('q') || teclas.has('pagedown') || botones.has('baja') ? 1 : 0);
+  const p = camara.position;
+  p.x += (-Math.sin(yaw) * ade + Math.cos(yaw) * lat) * v;
+  p.z += (-Math.cos(yaw) * ade - Math.sin(yaw) * lat) * v;
+  p.x = Math.max(xDe(LON_MIN), Math.min(xDe(LON_MAX), p.x));
+  p.z = Math.max(zDe(LAT_MAX), Math.min(zDe(LAT_MIN), p.z));
+  alturaOjo = Math.max(0.03, Math.min(30, alturaOjo + sube * (0.4 + alturaOjo * 0.8) * dt * rapido));
+  p.y = sueloEn(p.x, p.z) + alturaOjo;
+  camara.rotation.set(-pitch, yaw, 0);
+
+  // Lluvia, cielo y niebla según el radar donde está la cámara
+  const e = ecoEn(p.x, p.z);
+  const r = e.d >= DBZ_GOTAS ? mmh(e.d) : 0;
+  const bajoNube = p.y < BASE_NUBE;
+  const n = bajoNube ? Math.round(MAX_GOTAS_CERCA * Math.min(1, Math.sqrt(r / 12))) : 0;
+  gotasCerca.geometry.setDrawRange(0, n * 2);
+  matCerca.uniforms.uCam.value = [p.x, p.y, p.z];
+  matCerca.uniforms.uNieve.value = e.nieve ? 1 : 0;
+  matCerca.uniforms.uLargo.value = 0.04 + Math.min(0.08, r * 0.003);
+  const cubierto = e.d >= DBZ_MIN ? Math.min(1, (e.d - DBZ_MIN) / 35) : 0;
+  const cielo = FONDO_SECO.clone().lerp(FONDO_LLUVIA, cubierto);
+  escena.background.copy(cielo);
+  escena.fog.color.copy(cielo);
+  escena.fog.near = 0.5;
+  escena.fog.far = bajoNube ? 140 - 120 * Math.min(1, Math.sqrt(r / 40)) : 300;
+  const aqui = raiz.querySelector('.r3-aqui');
+  aqui.textContent = (e.d < DBZ_MIN ? 'Sin eco de radar aquí' : e.d < DBZ_GOTAS ? 'Nube o llovizna (' + Math.round(e.d) + ' dBZ)'
+    : (e.nieve ? 'Nieve' : 'Lluvia') + ' ~' + r.toFixed(r < 10 ? 1 : 0) + ' mm/h (' + Math.round(e.d) + ' dBZ)')
+    + ' · ' + Math.round(alturaOjo / EXAG_RELIEVE * 1000) + ' m sobre el suelo';
+}
+function alTeclado(e) {
+  if (e.key === 'Escape') { if (aPie) alternarPie(); else cerrar(); return; }
+  if (e.type === 'keydown') teclas.add(e.key.toLowerCase()); else teclas.delete(e.key.toLowerCase());
+  if (aPie && /^(arrow|page)/i.test(e.key)) e.preventDefault();
+}
+
 // Ortofoto + relieve: el plano se rehace con vértices a la altura real y UV de Mercator
 async function cargarSuelo() {
   const [orto] = await Promise.all([
     mosaico('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', MOVIL ? 8 : 9, true, true),
     cargarRelieve(),
   ]);
-  const seg = MOVIL ? 140 : 220;
+  const seg = MOVIL ? 160 : 260;
   const w = xDe(LON_MAX) - xDe(LON_MIN), h = zDe(LAT_MIN) - zDe(LAT_MAX);
   const geo = new PlaneGeometry(w, h, seg, seg);
   geo.rotateX(-Math.PI / 2);
@@ -343,104 +595,132 @@ async function cargarSuelo() {
   let mat;
   if (orto) {
     const tx = new CanvasTexture(orto.cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = 4;
-    mat = new MeshLambertMaterial({ map: tx, color: 0x9aa3b2 }); // algo oscurecida: resaltan los ecos
+    mat = new MeshLambertMaterial({ map: tx, color: 0x9aa3b2 }); // algo oscurecida: resaltan las nubes
   } else mat = new MeshLambertMaterial({ color: 0x334155 });
   mat.side = DoubleSide;
   escena.remove(suelo); suelo.geometry.dispose(); suelo.material.dispose();
   suelo = new Mesh(geo, mat);
   escena.add(suelo);
-  escena.children.forEach(o => { if (o.isSprite && o.userData.lat) o.position.y = alturaEn(o.userData.lat, o.userData.lon) + 2.5; });
+  for (let k = 0; k < NG; k++) NODO_SUELO[k] = sueloEn(NODO_X[k], NODO_Z[k]);
+  escena.children.forEach(o => { if (o.isSprite && o.userData.lat) o.position.y = alturaEn(o.userData.lat, o.userData.lon) + 0.3; });
+  if (aPie) camara.position.y = sueloEn(camara.position.x, camara.position.z) + alturaOjo;
   if (frames.length && abierta) pintarFrame(idxFrame); // las gotas tienen que llegar al suelo nuevo
 }
 
 /* ── Frames del radar ───────────────────────────────────────────── */
+// Suavizado: desenfoque de caja separable, dos pasadas (≈ gaussiano)
+function suavizar(a, r) {
+  const tmp = new Float32Array(NG), win = 2 * r + 1;
+  for (let pasada = 0; pasada < 2; pasada++) {
+    for (let j = 0; j < GH; j++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) s += a[j * GW + Math.min(GW - 1, Math.max(0, i))];
+      for (let i = 0; i < GW; i++) {
+        tmp[j * GW + i] = s / win;
+        s += a[j * GW + Math.min(GW - 1, i + r + 1)] - a[j * GW + Math.max(0, i - r)];
+      }
+    }
+    for (let i = 0; i < GW; i++) {
+      let s = 0;
+      for (let j = -r; j <= r; j++) s += tmp[Math.min(GH - 1, Math.max(0, j)) * GW + i];
+      for (let j = 0; j < GH; j++) {
+        a[j * GW + i] = s / win;
+        s += tmp[Math.min(GH - 1, j + r + 1) * GW + i] - tmp[Math.max(0, j - r) * GW + i];
+      }
+    }
+  }
+  return a;
+}
+
 async function datosFrame(fr) {
   if (cacheFrames.has(fr.epoch)) return cacheFrames.get(fr.epoch);
   const p = (async () => {
-    const px0 = Math.floor(pxDeLon(LON_MIN, fr.z)), px1 = Math.ceil(pxDeLon(LON_MAX, fr.z));
-    const py0 = Math.floor(pyDeLat(LAT_MAX, fr.z)), py1 = Math.ceil(pyDeLat(LAT_MIN, fr.z));
-    const W = px1 - px0, H = py1 - py0;
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cv = document.createElement('canvas'); cv.width = W_PX; cv.height = H_PX;
     const cx = cv.getContext('2d', { willReadFrequently: true });
     await Promise.all(fr.tiles.map(([x, y]) => cargarImg(`${BASE_DATOS}radar_tiles/${fr.epoch}/${x}_${y}.png`, !!BASE_DATOS)
-      .then(im => cx.drawImage(im, x * 256 - px0, y * 256 - py0)).catch(() => {})));
-    const d = cx.getImageData(0, 0, W, H).data;
-    const celdas = [];
-    for (let by = 0; by < H; by += PASO) for (let bx = 0; bx < W; bx += PASO) {
-      let mx = -99, nieve = false;
-      for (let j = by; j < Math.min(H, by + PASO); j++) for (let i = bx; i < Math.min(W, bx + PASO); i++) {
-        const k = (j * W + i) * 4;
-        if (d[k + 3] < 8) continue;
-        const v = decodificar(d[k], d[k + 1], d[k + 2], d[k + 3]);
-        if (v.dbz > mx) { mx = v.dbz; nieve = v.nieve; }
+      .then(im => cx.drawImage(im, x * 256 - PX0, y * 256 - PY0)).catch(() => {})));
+    const d = cx.getImageData(0, 0, W_PX, H_PX).data;
+    const campo = new Float32Array(NG).fill(SIN_ECO), nieveF = new Float32Array(NG);
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+      let mx = SIN_ECO, nv = 0;
+      for (let jj = j * PASO; jj < (j + 1) * PASO; jj++) for (let ii = i * PASO; ii < (i + 1) * PASO; ii++) {
+        const q = (jj * W_PX + ii) * 4;
+        if (d[q + 3] < 8) continue;
+        const v = decodificar(d[q], d[q + 1], d[q + 2], d[q + 3]);
+        if (v.dbz > mx) { mx = v.dbz; nv = v.nieve ? 1 : 0; }
       }
-      if (mx < DBZ_MIN) continue;
-      const lon = lonDePx(px0 + bx + PASO / 2, fr.z), lat = latDePy(py0 + by + PASO / 2, fr.z);
-      if (lat < LAT_MIN || lat > LAT_MAX || lon < LON_MIN || lon > LON_MAX) continue;
-      celdas.push({ lat, lon, dbz: mx, nieve });
+      campo[j * GW + i] = Math.max(SIN_ECO, mx);
+      nieveF[j * GW + i] = nv;
     }
-    // tamaño de una celda en km de escena
-    const lado = (lonDePx(px0 + PASO, fr.z) - lonDePx(px0, fr.z)) * KX;
-    return { celdas, lado };
+    suavizar(campo, RADIO_SUAVE);
+    suavizar(nieveF, RADIO_SUAVE);
+    const nieve = new Uint8Array(NG);
+    for (let k = 0; k < NG; k++) nieve[k] = nieveF[k] > 0.5 ? 1 : 0;
+    return { campo, nieve };
   })();
   cacheFrames.set(fr.epoch, p);
   return p;
 }
 
-const ayudante = new Object3D();
 async function pintarFrame(i) {
   const fr = frames[i];
   if (!fr) return;
-  const { celdas, lado } = await datosFrame(fr);
+  const datos = await datosFrame(fr);
   if (frames[idxFrame] !== fr || !abierta) return; // ya se pidió otro
-  let nF = 0, nD = 0;
-  const l = lado * 0.92;
-  for (const c of celdas) {
-    const alto = 0.6 + Math.max(0, c.dbz - DBZ_MIN) / (60 - DBZ_MIN) * ALTO_MAX;
-    ayudante.position.set(xDe(c.lon), BASE_NUBE, zDe(c.lat));
-    ayudante.scale.set(l, alto, l);
-    ayudante.updateMatrix();
-    const m = c.dbz >= 15 ? columnasFuertes : columnasDebiles;
-    const k = c.dbz >= 15 ? nF++ : nD++;
-    m.setMatrixAt(k, ayudante.matrix);
-    m.setColorAt(k, colorDe(c.dbz, c.nieve));
+  campoActual = datos;
+  const { campo, nieve } = datos;
+  const pos = nube.geometry.attributes.position.array, col = nube.geometry.attributes.color.array;
+  let hayLluvia = false;
+  for (let k = 0; k < NG; k++) {
+    const dz = campo[k], e = espesor(dz);
+    const x = NODO_X[k], z = NODO_Z[k];
+    pos[k * 3] = x; pos[k * 3 + 1] = e > 0 ? cimaEn(k, e) : BASE_NUBE; pos[k * 3 + 2] = z;
+    const kb = NG + k;
+    pos[kb * 3] = x; pos[kb * 3 + 1] = e > 0 ? baseEn(k, e) : BASE_NUBE; pos[kb * 3 + 2] = z;
+    const c = colorNube(dz, nieve[k]);
+    const alfa = dz < DBZ_MIN ? 0 : Math.min(1, (dz - DBZ_MIN) / 8) * (0.5 + 0.42 * Math.min(1, (dz - DBZ_MIN) / 30));
+    col.set([c.r, c.g, c.b, alfa], k * 4);
+    col.set([c.r * 0.62, c.g * 0.64, c.b * 0.7, alfa], kb * 4);   // la base, en sombra
+    if (dz >= DBZ_GOTAS) hayLluvia = true;
   }
-  columnasFuertes.count = nF; columnasDebiles.count = nD;
-  [columnasFuertes, columnasDebiles].forEach(m => {
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-  });
-  repartirGotas(celdas, lado);
+  nube.geometry.attributes.position.needsUpdate = true;
+  nube.geometry.attributes.color.needsUpdate = true;
+  nube.geometry.computeVertexNormals();
+  nube.visible = true;
+  repartirGotas(campo, nieve);
   const f = new Date(fr.epoch * 1000);
   raiz.querySelector('.r3-hora').textContent = f.toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })
     + (Date.now() / 1000 - fr.epoch > 86400 ? ' (' + f.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short' }) + ')' : '');
-  msg(celdas.some(c => c.dbz >= 15) ? '' : 'Sin lluvia en la zona en este momento');
+  msg(hayLluvia ? '' : 'Sin lluvia en la zona en este momento');
 }
 
-// Las gotas se reparten entre las celdas en proporción a la intensidad de lluvia
-function repartirGotas(celdas, lado) {
-  const conLluvia = celdas.filter(c => c.dbz >= DBZ_GOTAS);
+// Gotas vistas desde arriba, repartidas en proporción a la intensidad de lluvia
+function repartirGotas(campo, nieve) {
   const g = gotas.geometry, A = g.attributes;
-  if (!conLluvia.length) { g.setDrawRange(0, 0); return; }
-  const pesos = conLluvia.map(c => Math.pow(mmh(c.dbz), 0.75));
-  const total = pesos.reduce((a, b) => a + b, 0);
-  // como mucho ~6 gotas por mm/h y celda, para que la llovizna no parezca tormenta
-  const n = Math.min(MAX_GOTAS, Math.round(conLluvia.reduce((a, c) => a + Math.min(40, 6 * mmh(c.dbz)), 0)));
-  const acum = []; let s = 0; pesos.forEach(p => acum.push(s += p / total));
-  for (let k = 0; k < n; k++) {
-    const r = Math.random();
-    let lo = 0, hi = acum.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (acum[mid] < r) lo = mid + 1; else hi = mid; }
-    const c = conLluvia[lo];
-    const lon = c.lon + (Math.random() - 0.5) * lado / KX, lat = c.lat + (Math.random() - 0.5) * lado / KZ;
-    const x = xDe(lon), z = zDe(lat), yS = alturaEn(lat, lon);
-    const caida = Math.max(1, BASE_NUBE - yS);
-    const fase = Math.random(), vel = c.nieve ? 1.6 + Math.random() * 0.6 : 9 + Math.random() * 4 + c.dbz * 0.08;
+  const nodos = [], pesos = [];
+  let total = 0, cupo = 0;
+  for (let k = 0; k < NG; k++) {
+    if (campo[k] < DBZ_GOTAS) continue;
+    const r = mmh(campo[k]), p = Math.pow(r, 0.75) * PASO * PASO;
+    nodos.push(k); pesos.push(total += p);
+    cupo += Math.min(40, 6 * r) * PASO * PASO / 4;   // ~6 gotas por mm/h y km² (escala de escena)
+  }
+  if (!nodos.length) { g.setDrawRange(0, 0); return; }
+  const n = Math.min(MAX_GOTAS, Math.round(cupo));
+  for (let q = 0; q < n; q++) {
+    const r = Math.random() * total;
+    let lo = 0, hi = pesos.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (pesos[mid] < r) lo = mid + 1; else hi = mid; }
+    const k = nodos[lo];
+    const x = NODO_X[k] + (Math.random() - 0.5) * LADO, z = NODO_Z[k] + (Math.random() - 0.5) * LADO;
+    const yS = sueloEn(x, z), top = baseEn(k, espesor(campo[k]));
+    const caida = Math.max(1, top - yS);
+    const fase = Math.random(), vel = nieve[k] ? 1.6 + Math.random() * 0.6 : 9 + Math.random() * 4 + campo[k] * 0.08;
     for (let e = 0; e < 2; e++) {
-      const v = k * 2 + e;
-      A.aIni.setXYZ(v, x, BASE_NUBE, z);
-      A.position.setXYZ(v, x, BASE_NUBE, z);
-      A.aCaida.setX(v, caida); A.aFase.setX(v, fase); A.aVel.setX(v, vel); A.aExtremo.setX(v, e); A.aNieve.setX(v, c.nieve ? 1 : 0);
+      const v = q * 2 + e;
+      A.aIni.setXYZ(v, x, top, z);
+      A.position.setXYZ(v, x, top, z);
+      A.aCaida.setX(v, caida); A.aFase.setX(v, fase); A.aVel.setX(v, vel); A.aExtremo.setX(v, e); A.aNieve.setX(v, nieve[k]);
     }
   }
   Object.values(A).forEach(a => { a.needsUpdate = true; });
@@ -460,7 +740,7 @@ function alternarPlay() {
   const paso = () => {
     if (!reproduciendo) return;
     irAFrame(idxFrame >= frames.length - 1 ? 0 : idxFrame + 1);
-    temporizador = setTimeout(paso, idxFrame === frames.length - 1 ? 1800 : 700);
+    temporizador = setTimeout(paso, idxFrame === frames.length - 1 ? 1800 : 800);
   };
   paso();
 }
@@ -470,7 +750,7 @@ async function cargarFrames() {
     const r = await fetch(BASE_DATOS + 'radar_tiles/manifest.json?v=' + Date.now());
     const todos = await r.json();
     const lim = Date.now() / 1000 - VENTANA_H * 3600;
-    frames = (todos || []).filter(f => f.epoch >= lim && f.tiles && f.tiles.length);
+    frames = (todos || []).filter(f => f.epoch >= lim && f.tiles && f.tiles.length && f.z === Z_RADAR);
     if (!frames.length && todos && todos.length) frames = todos.slice(-1);
   } catch (e) { frames = []; }
   const rg = raiz.querySelector('input[type=range]');
@@ -482,31 +762,37 @@ async function cargarFrames() {
 /* ── Bucle y ciclo de vida ──────────────────────────────────────── */
 function bucle(t) {
   anim = requestAnimationFrame(bucle);
-  if (document.hidden) return;
-  matGotas.uniforms.uT.value = (t - t0) / 1000;
-  controles.update();
+  if (document.hidden) { tPrev = t; return; }
+  const dt = Math.min(0.1, (t - (tPrev || t)) / 1000); tPrev = t;
+  const s = (t - t0) / 1000;
+  matGotas.uniforms.uT.value = s;
+  matCerca.uniforms.uT.value = s;
+  if (aPie) moverAPie(dt); else controles.update();
   renderer.render(escena, camara);
 }
-function alTeclado(e) { if (e.key === 'Escape') cerrar(); }
 
 export function abrir(opciones) {
   if (abierta) return;
-  if (opciones) { BASE_DATOS = opciones.base || ''; SIN_CERRAR = !!opciones.sinCerrar; }
   abierta = true;
+  if (opciones) { BASE_DATOS = opciones.base || ''; SIN_CERRAR = !!opciones.sinCerrar; }
   if (!raiz) { crearDom(); crearEscena(); cargarSuelo(); if (SIN_CERRAR) raiz.querySelector('[data-a=cerrar]').style.display = 'none'; }
   else { raiz.style.display = ''; ajustar(); }
   cacheFrames = new Map();  // datos frescos en cada apertura
   msg('⏳ Cargando radar…');
   cargarFrames();
-  t0 = performance.now();
+  t0 = performance.now(); tPrev = 0;
   anim = requestAnimationFrame(bucle);
   document.addEventListener('keydown', alTeclado);
+  document.addEventListener('keyup', alTeclado);
 }
 export function cerrar() {
   if (!abierta || SIN_CERRAR) return;
   abierta = false;
   pararPlay();
+  if (aPie) alternarPie();
   cancelAnimationFrame(anim);
   raiz.style.display = 'none';
+  teclas.clear(); botones.clear();
   document.removeEventListener('keydown', alTeclado);
+  document.removeEventListener('keyup', alTeclado);
 }
