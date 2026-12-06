@@ -4431,6 +4431,8 @@ HTML_BASE = """<!DOCTYPE html>
     #ctrl-radar{display:flex;align-items:center;gap:6px;flex-shrink:0}
     #ctrl-radar label{display:flex;align-items:center;gap:4px;font-size:.72rem;color:#e6edf3;font-weight:600;cursor:pointer;user-select:none}
     #ctrl-radar input[type=checkbox]{cursor:pointer;accent-color:#3b82f6}
+    #btn-radar3d{background:rgba(59,130,246,.18);color:#e6edf3;border:1px solid rgba(59,130,246,.5);border-radius:6px;padding:2px 7px;font-size:.72rem;font-weight:600;cursor:pointer}
+    #btn-radar3d:hover{background:rgba(59,130,246,.35)}
     #radar-fuera-rango{display:none;font-size:.62rem;color:#f0ad4e;font-weight:700;white-space:nowrap;cursor:help}
 
     /* Botón añadir finca (centra el mapa en la ubicación del usuario, si
@@ -4958,6 +4960,7 @@ HTML_BASE = """<!DOCTYPE html>
   <div id="ctrl-radar">
     <label title="Radar de lluvia (tecla R)"><input type="checkbox" id="radar-chk"> 📡 Radar</label>
     <span id="radar-fuera-rango" title="Radar disponible: en vivo (~2h vía RainViewer) y hasta ~48h atrás (archivo propio)">⚠ sin radar aquí</span>
+    <button type="button" id="btn-radar3d" onclick="abrirRadar3D()" title="Ver el radar en 3D: columnas más altas cuanto más intensa la lluvia, con gotas cayendo">🧊 3D</button>
   </div>
   <div class="sep"></div>
   <div id="ctrl-fuentes" title="Qué fuentes de datos se ven en el mapa">
@@ -5161,6 +5164,15 @@ HTML_BASE = """<!DOCTYPE html>
 })();
 </script>
 <script src="/viento_capa.js?v=1"></script>
+<script>
+/* Radar 3D (radar3d.js, three.js empaquetado): solo se descarga al pulsar «🧊 3D» */
+function abrirRadar3D(){
+  var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
+  import('/radar3d.js?v=1').then(function(m){ m.abrir(); })
+    .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
+    .then(function(){ if(b) b.textContent='🧊 3D'; });
+}
+</script>
 </body>
 </html>"""
 
