@@ -5168,7 +5168,7 @@ HTML_BASE = """<!DOCTYPE html>
 /* Radar 3D (radar3d.js, three.js empaquetado): solo se descarga al pulsar «🧊 3D» */
 function abrirRadar3D(){
   var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
-  import('/radar3d.js?v=1').then(function(m){ m.abrir(); })
+  import('/radar3d.js?v=2').then(function(m){ m.abrir(); })
     .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
     .then(function(){ if(b) b.textContent='🧊 3D'; });
 }
