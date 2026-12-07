@@ -13,7 +13,7 @@
 <script>
   // radar3d.js desde jsDelivr (fijado a un commit). Script clásico con import()
   // dinámico para que funcione también desde htmlpreview.github.io.
-  import('https://cdn.jsdelivr.net/gh/jorloan/meteo-guadalentin@fcf5135305ba1bc6c29ad7eb649eb7eeebc93a55/radar3d.js')
+  import('https://cdn.jsdelivr.net/gh/jorloan/meteo-guadalentin@08c96146be0b3f616a75e2d48c67e1a48137ff95/radar3d.js')
     .then(function (m) { m.abrir({ base: 'https://meteoguadalentin.com/', sinCerrar: true }); })
     .catch(function (e) { document.body.innerHTML = '<p style="padding:20px">No se pudo cargar el radar 3D: ' + String(e).replace(/</g, '&lt;') + '</p>'; });
 </script>
