@@ -75,7 +75,11 @@ def acumular_lluvia(estado, codigo, ventanas, ahora):
              if ventanas.get(k) is not None and hh <= horas_hoy]
     if cotas:
         total = max(total, max(cotas))
-    return round(total, 1)
+    # La estimación de la hora en curso y las ventanas que se van vaciando pueden hacer que
+    # el total baje unas décimas entre ciclos; lluvia de hoy es un contador: nunca baja.
+    total = max(round(total, 1), st.get('max', 0.0))
+    st['max'] = total
+    return total
 
 
 def convertir(codigo, punto, lat, lon, zona, ahora):

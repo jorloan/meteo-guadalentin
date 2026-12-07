@@ -32,8 +32,9 @@ class Pruebas(unittest.TestCase):
         # 10:03 -> cierra la hora 9 con 2.0 mm ; 11:04 -> cierra la 10 con 1.0 mm
         c.acumular_lluvia(est, 'X', {'1h': 2.0}, t(10, 3))
         c.acumular_lluvia(est, 'X', {'1h': 1.0}, t(11, 4))
-        # 11:30: parcial = 0.5 - 1.0*(30/60) = 0
-        self.assertEqual(c.acumular_lluvia(est, 'X', {'1h': 0.5}, t(11, 30)), 3.0)
+        # 11:30: parcial = 0.5 - 1.0*(30/60) = 0 -> 3.0, pero a las 11:04 ya se dio 3.1
+        # (1.0 - 1.0*56/60) y la lluvia de hoy no baja
+        self.assertEqual(c.acumular_lluvia(est, 'X', {'1h': 0.5}, t(11, 30)), 3.1)
         # 11:50: la última hora ya trae lluvia nueva: 1.2 - 1.0*(10/60) = 1.03
         self.assertEqual(c.acumular_lluvia(est, 'X', {'1h': 1.2}, t(11, 50)), 4.0)
 
@@ -55,6 +56,12 @@ class Pruebas(unittest.TestCase):
         r = c.acumular_lluvia(est, 'X', {'1h': 0.0}, t(0, 30, dia=23))
         self.assertEqual(r, 0.0)
         self.assertEqual(est['X']['dia'], '2026-11-23')
+
+    def test_lluvia_de_hoy_nunca_baja(self):
+        est = {}
+        # 12:30: la ventana de 12 h marca 31.9; a las 14:30 ya solo 31.1 (sale lluvia de madrugada)
+        self.assertEqual(c.acumular_lluvia(est, 'X', {'1h': 0.0, '12h': 31.9}, t(12, 30)), 31.9)
+        self.assertEqual(c.acumular_lluvia(est, 'X', {'1h': 0.0, '12h': 31.1}, t(14, 30)), 31.9)
 
     def test_sin_dato_de_1h(self):
         self.assertIsNone(c.acumular_lluvia({}, 'X', {'1h': None}, t(10, 0)))
