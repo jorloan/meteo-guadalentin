@@ -1310,7 +1310,11 @@ function calcularPrecipTodas(datos, refT, horas){
     var suma=0;
     for(var m=1;m<ventana.length;m++){
       var delta=ventana[m].p-ventana[m-1].p;
-      suma += delta>=0 ? delta : ventana[m].p; // valor menor que el anterior = reinicio de medianoche
+      // Reinicio de medianoche solo si cae de verdad (a menos de la mitad). Las bajadas
+      // pequeñas (estimaciones que se corrigen, p. ej. CHS 31,9 -> 31,8) no son lluvia nueva:
+      // antes se sumaba el valor entero en cada una y salían 240 mm donde habían caído 31.
+      if(delta>=0) suma += delta;
+      else if(ventana[m].p < ventana[m-1].p*0.5) suma += ventana[m].p;
     }
     mapa[sid]=Math.round(suma*10)/10;
   }
