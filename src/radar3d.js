@@ -26,7 +26,7 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
   PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
-  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending,
+  LineSegments, CanvasTexture, SRGBColorSpace, DoubleSide, AdditiveBlending, Vector3,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
@@ -118,10 +118,13 @@ function cargarImg(url, cors) {
     im.src = url;
   });
 }
-// Mosaico de tiles XYZ en un canvas que cubre la ventana a un zoom dado
-async function mosaico(plantilla, z, cors, tolerante) {
-  const x0 = Math.floor(pxDeLon(LON_MIN, z) / 256), x1 = Math.floor(pxDeLon(LON_MAX, z) / 256);
-  const y0 = Math.floor(pyDeLat(LAT_MAX, z) / 256), y1 = Math.floor(pyDeLat(LAT_MIN, z) / 256);
+// Mosaico de tiles XYZ en un canvas que cubre una caja (por defecto, toda la ventana) a un zoom dado
+const CAJA_TODO = { latMin: LAT_MIN, latMax: LAT_MAX, lonMin: LON_MIN, lonMax: LON_MAX };
+const URL_ORTO = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const URL_RELIEVE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+async function mosaico(plantilla, z, cors, tolerante, caja = CAJA_TODO) {
+  const x0 = Math.floor(pxDeLon(caja.lonMin, z) / 256), x1 = Math.floor(pxDeLon(caja.lonMax, z) / 256);
+  const y0 = Math.floor(pyDeLat(caja.latMax, z) / 256), y1 = Math.floor(pyDeLat(caja.latMin, z) / 256);
   const cv = document.createElement('canvas');
   cv.width = (x1 - x0 + 1) * 256; cv.height = (y1 - y0 + 1) * 256;
   const cx = cv.getContext('2d', { willReadFrequently: true });
@@ -137,22 +140,170 @@ async function mosaico(plantilla, z, cors, tolerante) {
 }
 
 /* ── Relieve ─────────────────────────────────────────────────────── */
+// Dos niveles: uno para toda la ventana (~150-300 m por píxel) y otro fino
+// (~30 m) alrededor de donde se mira de cerca (ver «Terreno de detalle»).
 let relieve = null; // {datos:Float32Array, w, h, ox, oy, z}
-function alturaEn(lat, lon) {
-  if (!relieve) return 0;
-  const px = Math.round(pxDeLon(lon, relieve.z) - relieve.ox), py = Math.round(pyDeLat(lat, relieve.z) - relieve.oy);
-  if (px < 0 || py < 0 || px >= relieve.w || py >= relieve.h) return 0;
-  return Math.max(0, relieve.datos[py * relieve.w + px]) / 1000 * EXAG_RELIEVE;
-}
-async function cargarRelieve() {
-  const m = await mosaico('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png', MOVIL ? 8 : 9, true, false);
-  if (!m) return;
+async function leerRelieve(z, caja) {
+  const m = await mosaico(URL_RELIEVE, z, true, false, caja);
+  if (!m) return null;
   try {
     const d = m.cx.getImageData(0, 0, m.cv.width, m.cv.height).data;
     const datos = new Float32Array(m.cv.width * m.cv.height);
     for (let i = 0; i < datos.length; i++) datos[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
-    relieve = { datos, w: m.cv.width, h: m.cv.height, ox: m.ox, oy: m.oy, z: m.z };
-  } catch (e) { relieve = null; }
+    return { datos, w: m.cv.width, h: m.cv.height, ox: m.ox, oy: m.oy, z: m.z };
+  } catch (e) { return null; }
+}
+// Altura (km de escena, exagerada) interpolando entre los 4 píxeles vecinos
+function muestra(rel, lat, lon) {
+  const fx = pxDeLon(lon, rel.z) - rel.ox - 0.5, fy = pyDeLat(lat, rel.z) - rel.oy - 0.5;
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  if (x0 < 0 || y0 < 0 || x0 >= rel.w - 1 || y0 >= rel.h - 1) return null;
+  const tx = fx - x0, ty = fy - y0, D = rel.datos, k = y0 * rel.w + x0;
+  const v = (D[k] * (1 - tx) + D[k + 1] * tx) * (1 - ty) + (D[k + rel.w] * (1 - tx) + D[k + rel.w + 1] * tx) * ty;
+  return Math.max(0, v) / 1000 * EXAG_RELIEVE;
+}
+const alturaBase = (lat, lon) => (relieve && muestra(relieve, lat, lon)) || 0;
+function alturaEn(lat, lon) {
+  if (detalle && detalle.relieve && lat > detalle.caja.latMin && lat < detalle.caja.latMax && lon > detalle.caja.lonMin && lon < detalle.caja.lonMax) {
+    const v = muestra(detalle.relieve, lat, lon);
+    if (v !== null) return v;
+  }
+  return alturaBase(lat, lon);
+}
+async function cargarRelieve() { relieve = await leerRelieve(MOVIL ? 8 : 9, CAJA_TODO); }
+
+/* ── Terreno de detalle alrededor de donde se mira de cerca ──────── */
+// Un parche de LADO_DET km con relieve a zoom 12 (~30 m) y ortofoto a zoom 13
+// (~15 m) que sigue a la cámara a pie (o al centro de la vista aérea cuando se
+// acerca). El terreno general abre un hueco debajo (shader) para no pisarse.
+const LADO_DET = MOVIL ? 16 : 24, SEG_DET = MOVIL ? 170 : 256;
+let detalle = null, cargandoDetalle = false, proximoIntento = 0;
+const huecoU = { value: [1e9, 1e9, -1e9, -1e9] };     // xmin, zmin, xmax, zmax
+function conHueco(mat) {
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uHueco = huecoU;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMundo;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvMundo = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vMundo;\nuniform vec4 uHueco;')
+      .replace('void main() {', 'void main() {\n  if (vMundo.x > uHueco.x && vMundo.x < uHueco.z && vMundo.z > uHueco.y && vMundo.z < uHueco.w) discard;');
+  };
+  return mat;
+}
+async function cargarDetalle(cx, cz) {
+  cargandoDetalle = true;
+  const lonC = cx / KX + LON0, latC = -cz / KZ + LAT0, mx = LADO_DET / 2 / KX, mz = LADO_DET / 2 / KZ;
+  const caja = { latMin: latC - mz * 1.05, latMax: latC + mz * 1.05, lonMin: lonC - mx * 1.05, lonMax: lonC + mx * 1.05 };
+  try {
+    const [orto, rel] = await Promise.all([mosaico(URL_ORTO, 13, true, true, caja), leerRelieve(12, caja)]);
+    if (!orto && !rel) { proximoIntento = performance.now() + 30000; return; }
+    const geo = new PlaneGeometry(LADO_DET, LADO_DET, SEG_DET, SEG_DET);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
+      const lon = x / KX + LON0, lat = -z / KZ + LAT0;
+      const y = (rel && muestra(rel, lat, lon)) ?? alturaBase(lat, lon);
+      pos.setXYZ(i, x, y + 0.002, z);
+      if (orto) uv.setXY(i, (pxDeLon(lon, orto.z) - orto.ox) / orto.cv.width, 1 - (pyDeLat(lat, orto.z) - orto.oy) / orto.cv.height);
+    }
+    geo.computeVertexNormals();
+    let mat;
+    if (orto) {
+      const tx = new CanvasTexture(orto.cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      mat = new MeshLambertMaterial({ map: tx, color: 0x9aa3b2 });
+    } else mat = new MeshLambertMaterial({ color: 0x334155 });
+    const malla = new Mesh(geo, mat);
+    if (detalle) { escena.remove(detalle.malla); detalle.malla.geometry.dispose(); detalle.malla.material.map?.dispose(); detalle.malla.material.dispose(); }
+    detalle = { cx, cz, caja, relieve: rel, malla };
+    escena.add(malla);
+    const r = LADO_DET / 2 - 2 * LADO_DET / SEG_DET;
+    huecoU.value = [cx - r, cz - r, cx + r, cz + r];
+    if (aPie) camara.position.y = sueloEn(camara.position.x, camara.position.z) + alturaOjo;
+    if (frames.length && abierta) pintarFrame(idxFrame); // gotas hasta el suelo nuevo
+  } catch (e) {
+    proximoIntento = performance.now() + 30000;
+  } finally { cargandoDetalle = false; }
+}
+function vigilarDetalle(t) {
+  if (cargandoDetalle || t < proximoIntento || !relieve) return;
+  proximoIntento = t + 600;
+  let fx, fz;
+  if (aPie) { fx = camara.position.x; fz = camara.position.z; }
+  else {
+    if (camara.position.distanceTo(controles.target) > 75) return;   // de lejos no hace falta
+    fx = controles.target.x; fz = controles.target.z;
+  }
+  if (detalle && Math.hypot(fx - detalle.cx, fz - detalle.cz) < LADO_DET * 0.22) return;
+  cargarDetalle(fx, fz);
+}
+
+/* ── Pueblos ─────────────────────────────────────────────────────── */
+// nivel 1: se ven siempre; 2: hasta ~140 km; 3: solo cerca (~45 km)
+const PUEBLOS = [
+  ['Murcia', 37.992, -1.131, 1], ['Cartagena', 37.606, -0.986, 1], ['Lorca', 37.677, -1.701, 1], ['Almería', 36.840, -2.464, 1],
+  ['Totana', 37.769, -1.502, 1],
+  ['Alhama de Murcia', 37.851, -1.425, 2], ['Mazarrón', 37.599, -1.314, 2], ['Águilas', 37.406, -1.583, 2],
+  ['Puerto Lumbreras', 37.563, -1.810, 2], ['Caravaca', 38.106, -1.861, 2], ['Mula', 38.042, -1.490, 2],
+  ['Huércal-Overa', 37.389, -1.944, 2], ['Molina de Segura', 38.054, -1.207, 2], ['Alcantarilla', 37.969, -1.217, 2],
+  ['Torre-Pacheco', 37.743, -0.953, 2], ['Cehegín', 38.092, -1.798, 2], ['Vera', 37.243, -1.859, 2],
+  ['Aledo', 37.795, -1.574, 3], ['Librilla', 37.887, -1.355, 3], ['Fuente Álamo', 37.723, -1.170, 3], ['Pliego', 37.991, -1.501, 3],
+  ['Bullas', 38.047, -1.671, 3], ['Pulpí', 37.405, -1.751, 3], ['Cuevas del Almanzora', 37.297, -1.880, 3],
+  ['Albox', 37.388, -2.148, 3], ['Vélez-Rubio', 37.648, -2.077, 3], ['Puerto de Mazarrón', 37.564, -1.258, 3],
+  ['▲ Sierra Espuña', 37.866, -1.579, 2],
+];
+const etiquetas = [];
+let ultimaOclusion = 0;
+const vTmp = new Vector3();
+function crearEtiquetas() {
+  const caja = raiz.querySelector('.r3-etq');
+  for (const [nom, lat, lon, nivel] of PUEBLOS) {
+    const el = document.createElement('div');
+    el.className = 'r3-e t' + nivel + (nom.startsWith('▲') ? ' pico' : '');
+    el.innerHTML = '<b></b><i></i><u></u>';
+    el.querySelector('b').textContent = nom;
+    caja.appendChild(el);
+    etiquetas.push({ nom, x: xDe(lon), z: zDe(lat), nivel, el, oculta: false, ancho: nom.length * (nivel === 3 ? 6.6 : 7.6) + 18 });
+  }
+}
+// ¿Tapa el relieve la línea de la cámara al pie de la chincheta?
+function tapada(e) {
+  const p = camara.position, yE = sueloEn(e.x, e.z) + 0.05;
+  for (let i = 1; i < 40; i++) {
+    const f = i / 40;
+    const x = p.x + (e.x - p.x) * f, z = p.z + (e.z - p.z) * f, y = p.y + (yE - p.y) * f;
+    if (f > 0.03 && f < 0.97 && sueloEn(x, z) > y + 0.01) return true;
+  }
+  return false;
+}
+function pintarEtiquetas(t) {
+  if (!etiquetas.length) return;
+  const W = renderer.domElement.clientWidth, H = renderer.domElement.clientHeight;
+  const comprobar = t - ultimaOclusion > 250;
+  if (comprobar) ultimaOclusion = t;
+  const cand = [];
+  for (const e of etiquetas) {
+    const d = Math.hypot(e.x - camara.position.x, e.z - camara.position.z);
+    const lejos = e.nivel === 3 ? 45 : e.nivel === 2 ? 140 : 1e9;
+    vTmp.set(e.x, sueloEn(e.x, e.z), e.z).project(camara);
+    if (vTmp.z > 1 || d > lejos || Math.abs(vTmp.x) > 1.2 || Math.abs(vTmp.y) > 1.2) { e.el.style.display = 'none'; continue; }
+    if (comprobar) e.oculta = tapada(e);
+    if (e.oculta) { e.el.style.display = 'none'; continue; }
+    cand.push({ e, d, sx: (vTmp.x + 1) / 2 * W, sy: (1 - vTmp.y) / 2 * H });
+  }
+  // Primero las importantes y las cercanas; las que se pisarían con otra ya puesta, fuera
+  cand.sort((a, b) => a.e.nivel - b.e.nivel || a.d - b.d);
+  const puestas = [];
+  for (const c of cand) {
+    const r = { x0: c.sx - c.e.ancho / 2 - 3, x1: c.sx + c.e.ancho / 2 + 3, y0: c.sy - 48, y1: c.sy - 18 };
+    if (puestas.some(q => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) { c.e.el.style.display = 'none'; continue; }
+    puestas.push(r);
+    const el = c.e.el;
+    el.style.display = '';
+    el.style.transform = `translate(${c.sx.toFixed(1)}px, ${c.sy.toFixed(1)}px) translate(-50%, -100%)`;
+    el.style.opacity = aPie ? Math.max(0.55, 1 - c.d / 80).toFixed(2) : '1';
+    const dist = aPie ? (c.d < 10 ? c.d.toFixed(1).replace('.', ',') : Math.round(c.d)) + ' km' : '';
+    if (el.dataset.dist !== dist) { el.dataset.dist = dist; el.querySelector('b').textContent = c.e.nom + (dist ? ' · ' + dist : ''); }
+  }
 }
 
 /* ── Rejilla fija de la nube (todos los frames son zoom 7) ──────── */
@@ -213,6 +364,15 @@ function crearDom() {
     @media (max-width:768px){#r3d .r3-mas{display:none}}
     #r3d .r3-esc{display:flex;height:8px;border-radius:4px;overflow:hidden;max-width:360px}
     #r3d .r3-esc span{flex:1}
+    #r3d .r3-etq{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+    #r3d .r3-e{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;white-space:nowrap;will-change:transform}
+    #r3d .r3-e b{font:600 13px/1.2 system-ui,sans-serif;color:#fff;background:rgba(11,18,32,.8);padding:3px 8px;border-radius:7px;
+      border:1px solid rgba(255,255,255,.28);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+    #r3d .r3-e.t1 b{font-size:14px;font-weight:700;background:rgba(30,64,175,.85);border-color:rgba(191,219,254,.6)}
+    #r3d .r3-e.t3 b{font-size:11.5px;font-weight:500}
+    #r3d .r3-e.pico b{background:rgba(87,56,20,.85);border-color:rgba(253,230,138,.5)}
+    #r3d .r3-e i{display:block;width:2px;height:16px;background:rgba(255,255,255,.9);box-shadow:0 0 2px #000}
+    #r3d .r3-e u{display:block;width:8px;height:8px;margin-top:-2px;border-radius:50%;background:#fff;border:2px solid #0b1220}
     #r3d .r3-msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0b1220dd;padding:10px 14px;
       border-radius:10px;font-size:.9rem;pointer-events:none}
     #r3d .r3-pad{position:absolute;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
@@ -231,6 +391,7 @@ function crearDom() {
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
     <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
+  <div class="r3-etq"></div>
   <div class="r3-msg">⏳ Cargando radar…</div>
   <div class="r3-aqui"></div>
   <div class="r3-pad">
@@ -335,11 +496,7 @@ function crearEscena() {
   crearGotas();
   crearGotasCerca();
 
-  // Pueblos de referencia (tamaño fijo en pantalla, sirven igual desde arriba que a pie)
-  [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
-   ['Mazarrón', 37.599, -1.314], ['Águilas', 37.406, -1.583], ['Cartagena', 37.606, -0.986], ['Pto. Lumbreras', 37.563, -1.810],
-   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]]
-    .forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+  crearEtiquetas();
 
   // Mirar arrastrando (solo a pie; desde arriba manda OrbitControls)
   let arrastre = null;
@@ -454,21 +611,6 @@ function crearGotasCerca() {
   escena.add(gotasCerca);
 }
 
-function etiqueta(texto, lat, lon) {
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-  const c = cv.getContext('2d');
-  c.font = '600 30px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.lineWidth = 6; c.strokeStyle = 'rgba(11,18,32,.9)'; c.strokeText(texto, 128, 32);
-  c.fillStyle = '#fff'; c.fillText(texto, 128, 32);
-  const tx = new CanvasTexture(cv); tx.colorSpace = SRGBColorSpace;
-  const s = new Sprite(new SpriteMaterial({ map: tx, depthTest: false, transparent: true, sizeAttenuation: false }));
-  s.scale.set(0.16, 0.04, 1);
-  s.userData = { lat, lon };
-  s.position.set(xDe(lon), 0.3, zDe(lat));
-  s.renderOrder = 10;
-  return s;
-}
-
 function ajustar() {
   if (!renderer) return;
   const w = window.innerWidth, h = window.innerHeight;
@@ -576,10 +718,10 @@ function alTeclado(e) {
 // Ortofoto + relieve: el plano se rehace con vértices a la altura real y UV de Mercator
 async function cargarSuelo() {
   const [orto] = await Promise.all([
-    mosaico('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', MOVIL ? 8 : 9, true, true),
+    mosaico(URL_ORTO, MOVIL ? 9 : 10, true, true),
     cargarRelieve(),
   ]);
-  const seg = MOVIL ? 160 : 260;
+  const seg = MOVIL ? 200 : 320;
   const w = xDe(LON_MAX) - xDe(LON_MIN), h = zDe(LAT_MIN) - zDe(LAT_MAX);
   const geo = new PlaneGeometry(w, h, seg, seg);
   geo.rotateX(-Math.PI / 2);
@@ -588,21 +730,21 @@ async function cargarSuelo() {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
     const lon = x / KX + LON0, lat = -z / KZ + LAT0;
-    pos.setXYZ(i, x, alturaEn(lat, lon), z);
+    pos.setXYZ(i, x, alturaBase(lat, lon), z);
     if (orto) uv.setXY(i, (pxDeLon(lon, orto.z) - orto.ox) / orto.cv.width, 1 - (pyDeLat(lat, orto.z) - orto.oy) / orto.cv.height);
   }
   geo.computeVertexNormals();
   let mat;
   if (orto) {
-    const tx = new CanvasTexture(orto.cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = 4;
+    const tx = new CanvasTexture(orto.cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = renderer.capabilities.getMaxAnisotropy();
     mat = new MeshLambertMaterial({ map: tx, color: 0x9aa3b2 }); // algo oscurecida: resaltan las nubes
   } else mat = new MeshLambertMaterial({ color: 0x334155 });
   mat.side = DoubleSide;
+  conHueco(mat);
   escena.remove(suelo); suelo.geometry.dispose(); suelo.material.dispose();
   suelo = new Mesh(geo, mat);
   escena.add(suelo);
   for (let k = 0; k < NG; k++) NODO_SUELO[k] = sueloEn(NODO_X[k], NODO_Z[k]);
-  escena.children.forEach(o => { if (o.isSprite && o.userData.lat) o.position.y = alturaEn(o.userData.lat, o.userData.lon) + 0.3; });
   if (aPie) camara.position.y = sueloEn(camara.position.x, camara.position.z) + alturaOjo;
   if (frames.length && abierta) pintarFrame(idxFrame); // las gotas tienen que llegar al suelo nuevo
 }
@@ -768,7 +910,9 @@ function bucle(t) {
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
   if (aPie) moverAPie(dt); else controles.update();
+  vigilarDetalle(t);
   renderer.render(escena, camara);
+  pintarEtiquetas(t);
 }
 
 export function abrir(opciones) {
