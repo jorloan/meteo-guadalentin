@@ -133,7 +133,7 @@ export function crearViento({ escena, sueloEn, movil }) {
   const forma = new Shape();
   forma.moveTo(0, -0.5); forma.lineTo(0.32, -0.02); forma.lineTo(0.11, -0.02); forma.lineTo(0.11, 0.5);
   forma.lineTo(-0.11, 0.5); forma.lineTo(-0.11, -0.02); forma.lineTo(-0.32, -0.02); forma.closePath();
-  const geoFlecha = new ShapeGeometry(forma); geoFlecha.rotateX(-Math.PI / 2); // punta hacia -z
+  const geoFlecha = new ShapeGeometry(forma); geoFlecha.rotateX(-Math.PI / 2); // punta hacia +z
   const flechas = new InstancedMesh(geoFlecha, new MeshBasicMaterial({ side: DoubleSide, transparent: true, opacity: 0.95, depthWrite: false }), MAX_EST);
   flechas.count = 0; flechas.frustumCulled = false; flechas.renderOrder = 3;
   // Borde oscuro (la misma flecha algo mayor, debajo) para distinguirlas de las estelas
@@ -154,7 +154,7 @@ export function crearViento({ escena, sueloEn, movil }) {
       const e = est[i];
       const f = e.kmh < 1 ? 0.45 : 0.75 + Math.min(1, e.kmh / 30) * 0.6;
       aux.position.set(e.x, sueloEn(e.x, e.z) + 0.15 + tam * 0.1, e.z);
-      aux.rotation.set(0, e.kmh < 1 ? 0 : Math.atan2(-e.dx, -e.dz), 0);
+      aux.rotation.set(0, e.kmh < 1 ? 0 : Math.atan2(e.dx, e.dz), 0); // gira +z hacia (dx, dz): apunta adonde VA el aire
       aux.scale.set(tam * f, 1, tam * f);
       aux.updateMatrix();
       flechas.setMatrixAt(i, aux.matrix);
