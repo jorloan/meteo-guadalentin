@@ -253,7 +253,10 @@ export function crearViento({ escena, sueloEn, movil }) {
         reloj[q] = 0;
         for (let k = T - 1; k > 0; k--) { px[h + k] = px[h + k - 1]; py[h + k] = py[h + k - 1]; pz[h + k] = pz[h + k - 1]; }
       }
-      px[h] += s.u * kv * dt; pz[h] += s.w * kv * dt;
+      // Contraste de velocidades: además de ir proporcional a los km/h, se exagera la
+      // diferencia (^1.6) para que el aire flojo se arrastre y el fuerte corra (12 km/h = referencia)
+      const ex = kmh > 0.05 ? Math.pow(kmh / 12, 0.6) : 0;
+      px[h] += s.u * ex * kv * dt; pz[h] += s.w * ex * kv * dt;
       py[h] = sueloEn(px[h], pz[h]) + alto[q];
       // Dibujo: segmentos cabeza → cola, cada vez más tenues
       const fade = Math.min(1, edad[q] / 0.4, (vida[q] - edad[q]) / 0.6) * Math.min(1, s.m * 1.5)
