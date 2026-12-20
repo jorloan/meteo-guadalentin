@@ -13,7 +13,7 @@
    distancia de la cámara (como en Windy): desde arriba se ve el flujo de toda
    la comarca y a pie pasan junto a la cámara sin salir disparadas.
 */
-import { BufferGeometry, BufferAttribute, LineSegments, LineBasicMaterial, AdditiveBlending, Color } from 'three';
+import { BufferGeometry, BufferAttribute, LineSegments, LineBasicMaterial, Color } from 'three';
 
 const CELDA = 1;            // km de escena por celda del campo
 const R_LLENO = 6;          // hasta aquí de una estación, campo completo
@@ -79,7 +79,8 @@ export function crearViento({ escena, sueloEn, movil }) {
   const pos = new Float32Array(N * SEG * 2 * 3), col = new Float32Array(N * SEG * 2 * 4);
   g.setAttribute('position', new BufferAttribute(pos, 3));
   g.setAttribute('color', new BufferAttribute(col, 4));
-  const mat = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, blending: AdditiveBlending });
+  // Mezcla normal (no aditiva): sobre la ortofoto clara las estelas aditivas casi no se veían
+  const mat = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
   const lineas = new LineSegments(g, mat);
   lineas.frustumCulled = false;
   lineas.renderOrder = 1;
@@ -173,14 +174,14 @@ export function crearViento({ escena, sueloEn, movil }) {
       py[h] = sueloEn(px[h], pz[h]) + alto[q];
       // Dibujo: segmentos cabeza → cola, cada vez más tenues
       const fade = Math.min(1, edad[q] / 0.4, (vida[q] - edad[q]) / 0.6) * Math.min(1, s.m * 1.5)
-        * Math.min(1, 0.35 + kmh / 8); // el aire en calma apenas se ve
+        * Math.min(1, 0.5 + kmh / 10); // el aire en calma se ve menos
       colorVel(kmh, tmpC);
       for (let k = 0; k < SEG; k++) {
-        const a0 = fade * (1 - k / SEG), a1 = fade * (1 - (k + 1) / SEG);
+        const a0 = fade * (1 - 0.85 * k / SEG), a1 = fade * (1 - 0.85 * (k + 1) / SEG);
         pos[v++] = px[h + k]; pos[v++] = py[h + k]; pos[v++] = pz[h + k];
         pos[v++] = px[h + k + 1]; pos[v++] = py[h + k + 1]; pos[v++] = pz[h + k + 1];
-        col[c++] = tmpC.r; col[c++] = tmpC.g; col[c++] = tmpC.b; col[c++] = a0 * 0.95;
-        col[c++] = tmpC.r; col[c++] = tmpC.g; col[c++] = tmpC.b; col[c++] = a1 * 0.95;
+        col[c++] = tmpC.r; col[c++] = tmpC.g; col[c++] = tmpC.b; col[c++] = a0;
+        col[c++] = tmpC.r; col[c++] = tmpC.g; col[c++] = tmpC.b; col[c++] = a1;
       }
     }
     g.attributes.position.needsUpdate = true;
