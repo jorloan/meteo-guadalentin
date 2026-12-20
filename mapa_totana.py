@@ -4709,14 +4709,21 @@ HTML_BASE = """<!DOCTYPE html>
     @media(max-width:768px){
       #logo,#ps-wrap,#topbar .sep{display:none}
       #topbar{flex-wrap:nowrap;padding:6px 8px;gap:6px;border-radius:14px}
-      #chips-param{display:flex;gap:6px;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-      #chips-param::-webkit-scrollbar{display:none}
-      /* Difuminado a la derecha: se nota que hay más botones deslizando */
-      #chips-param{-webkit-mask-image:linear-gradient(90deg,#000 85%,transparent);mask-image:linear-gradient(90deg,#000 85%,transparent);padding-right:24px}
-      .chip-p{flex-shrink:0;min-height:40px;padding:0 13px;border-radius:999px;border:1px solid rgba(255,255,255,.16);
-        background:rgba(255,255,255,.07);color:#e2e8f0;font-size:.9rem;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap}
+      /* Los cuatro parámetros caben siempre, sin deslizar: reparten el ancho
+         a partes iguales con el icono encima y el nombre debajo */
+      #chips-param{display:flex;gap:4px;flex:1;min-width:0}
+      .chip-p{flex:1 1 0;min-width:0;min-height:44px;padding:3px 1px;border-radius:12px;border:1px solid rgba(255,255,255,.16);
+        background:rgba(255,255,255,.07);color:#e2e8f0;font-weight:700;font-family:inherit;cursor:pointer;
+        display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1.1}
+      .chip-p .ci{font-size:1.05rem}
+      .chip-p .cl{font-size:.68rem;letter-spacing:-.1px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
       .chip-p.active{background:#2563eb;border-color:#2563eb;color:#fff}
-      #btn-capas,#btn-pin{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:42px;height:40px;
+      @media(max-width:380px){
+        #topbar{padding:6px;gap:4px}
+        .chip-p .cl{font-size:.6rem;letter-spacing:-.2px}
+        #btn-capas,#btn-pin{width:36px!important;font-size:1.05rem!important}
+      }
+      #btn-capas,#btn-pin{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:44px;
         border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);font-size:1.2rem;cursor:pointer;padding:0}
       #ctrl-precip{position:fixed;top:60px;left:8px;right:8px;flex-wrap:wrap;justify-content:center;z-index:999}
       .leaflet-control-zoom{display:none}
@@ -4953,10 +4960,10 @@ HTML_BASE = """<!DOCTYPE html>
     </select>
   </div>
   <div id="chips-param" role="tablist" aria-label="Qué ver en el mapa">
-    <button type="button" class="chip-p active" data-v="temp" title="Temperatura (tecla T)">🌡 Temp.</button>
-    <button type="button" class="chip-p" data-v="precip" title="Lluvia (tecla L)">🌧 Lluvia</button>
-    <button type="button" class="chip-p" data-v="humidity" title="Humedad (tecla H)">💧 Humedad</button>
-    <button type="button" class="chip-p" data-v="wind" title="Viento (tecla V)">💨 Viento</button>
+    <button type="button" class="chip-p active" data-v="temp" title="Temperatura (tecla T)"><span class="ci">🌡</span> <span class="cl">Temp.</span></button>
+    <button type="button" class="chip-p" data-v="precip" title="Lluvia (tecla L)"><span class="ci">🌧</span> <span class="cl">Lluvia</span></button>
+    <button type="button" class="chip-p" data-v="humidity" title="Humedad (tecla H)"><span class="ci">💧</span> <span class="cl">Humedad</span></button>
+    <button type="button" class="chip-p" data-v="wind" title="Viento (tecla V)"><span class="ci">💨</span> <span class="cl">Viento</span></button>
   </div>
   <button type="button" id="btn-capas" onclick="abrirCapas()" aria-label="Capas">🧰</button>
   <div id="ctrl-precip" style="display:none"></div>
