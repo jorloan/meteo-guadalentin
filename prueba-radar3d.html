@@ -9,11 +9,11 @@
 <body>
 <!-- Página de prueba del radar 3D, independiente de la web. Lee los datos de radar
      de meteoguadalentin.com, así que se puede abrir desde cualquier sitio
-     (p. ej. https://htmlpreview.github.io/?https://github.com/jorloan/meteo-guadalentin/blob/viento-3d/prueba-radar3d.html). -->
+     (p. ej. https://htmlpreview.github.io/?https://github.com/jorloan/meteo-guadalentin/blob/flechas-a-favor/prueba-radar3d.html). -->
 <script>
   // radar3d.js desde jsDelivr (fijado a un commit). Script clásico con import()
   // dinámico para que funcione también desde htmlpreview.github.io.
-  import('https://cdn.jsdelivr.net/gh/jorloan/meteo-guadalentin@4ee6cbe020fbd8a35376bc9d003ac537b2e6fd7a/radar3d.js')
+  import('https://cdn.jsdelivr.net/gh/jorloan/meteo-guadalentin@8d3741c62331a3c5025e2e47f9c1f74b9efadf06/radar3d.js')
     .then(function (m) { m.abrir({ base: 'https://meteoguadalentin.com/', sinCerrar: true }); })
     .catch(function (e) { document.body.innerHTML = '<p style="padding:20px">No se pudo cargar el radar 3D: ' + String(e).replace(/</g, '&lt;') + '</p>'; });
 </script>
