@@ -30,7 +30,7 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
   PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
-  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending,
+  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
@@ -229,7 +229,17 @@ function crearDom() {
     #r3d .r3-esc{display:flex;height:8px;border-radius:4px;overflow:hidden;max-width:360px}
     #r3d .r3-esc span{flex:1}
     #r3d .r3-viento{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.72rem;color:#cbd5e1}
-    #r3d .r3-viento.off{display:none}
+    #r3d .r3-viento.off,#r3d .r3-esc.off{display:none}
+    #r3d .r3-modo{display:inline-flex}
+    #r3d .r3-modo button{border-radius:0;margin-left:-1px}
+    #r3d .r3-modo button:first-child{border-radius:8px 0 0 8px;margin-left:0}
+    #r3d .r3-modo button:last-child{border-radius:0 8px 8px 0}
+    #r3d .r3-est{position:absolute;left:50%;top:calc(56px + env(safe-area-inset-top));transform:translateX(-50%);
+      background:#0b1220e6;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:8px 34px 8px 12px;
+      font-size:.85rem;line-height:1.45;max-width:min(92vw,360px)}
+    #r3d .r3-est[hidden]{display:none}
+    #r3d .r3-est button{position:absolute;right:4px;top:4px;min-height:26px;padding:2px 7px;font-size:.8rem}
+    #r3d .r3-est b{font-size:.95rem}
     #r3d .r3-vesc{display:inline-flex;gap:0;border-radius:4px;overflow:hidden;font-size:.62rem;font-weight:700}
     #r3d .r3-vesc span{padding:0 5px;color:#0b1220}
     #r3d .r3-msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0b1220dd;padding:10px 14px;
@@ -246,13 +256,18 @@ function crearDom() {
   </style>
   <div class="r3-bar">
     <span class="r3-t">🌧 Radar y viento 3D</span>
-    <button type="button" data-a="viento" class="on" title="Mostrar u ocultar las partículas de viento de las estaciones">💨<span class="r3-txt"> Viento</span></button>
+    <span class="r3-modo" role="group" aria-label="Qué ver">
+      <button type="button" data-modo="lluvia" title="Solo el radar de lluvia (no descarga el viento)">🌧<span class="r3-txt"> Lluvia</span></button>
+      <button type="button" data-modo="viento" title="Solo el viento de las estaciones (no descarga el radar)">💨<span class="r3-txt"> Viento</span></button>
+      <button type="button" data-modo="ambos" title="Lluvia y viento a la vez">🌧💨<span class="r3-txt"> Ambos</span></button>
+    </span>
     <button type="button" data-a="pie" title="Bajar al suelo y moverse bajo la lluvia">🚶 Bajo la lluvia</button>
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
     <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
   <div class="r3-msg">⏳ Cargando radar…</div>
   <div class="r3-aqui"></div>
+  <div class="r3-est" hidden><button type="button" data-a="cerrar-est" title="Cerrar">✕</button><div class="r3-est-txt"></div></div>
   <div class="r3-pad">
     <button type="button" data-m="sube" title="Subir (E)">⤴</button>
     <button type="button" data-m="ade" title="Avanzar (W / ↑)">⬆</button>
@@ -272,7 +287,7 @@ function crearDom() {
       <span class="r3-vesc" title="Velocidad del viento (km/h)"></span></div>
     <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
       Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Las estelas siguen el viento medido
-      por las estaciones (solo cerca de ellas). Relieve exagerado ×${EXAG_RELIEVE}.
+      por las estaciones (solo cerca de ellas); las flechas son cada estación, tócalas para ver sus datos. Relieve exagerado ×${EXAG_RELIEVE}.
       Arrastra para girar, rueda o pellizco para acercar</span>.</div>
     <div class="r3-ley r3-ley-pie" style="display:none">A pie bajo la lluvia: arrastra para mirar alrededor y muévete con las flechas
       <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
@@ -289,7 +304,8 @@ function crearDom() {
     else if (a === 'vista') { if (aPie) alternarPie(); vistaInicial(); }
     else if (a === 'play') alternarPlay();
     else if (a === 'pie') alternarPie();
-    else if (a === 'viento') alternarViento();
+    else if (e.target.closest('[data-modo]')) aplicarModo(e.target.closest('[data-modo]').dataset.modo);
+    else if (a === 'cerrar-est') { estElegida = null; pintarEstacion(); }
   });
   const vesc = raiz.querySelector('.r3-vesc');
   ESCALA_VIENTO.forEach(([v, c], i) => {
@@ -385,6 +401,15 @@ function crearEscena() {
     arrastre = { x: e.clientX, y: e.clientY };
   });
   ['pointerup', 'pointercancel'].forEach(t => lienzo.addEventListener(t, () => { arrastre = null; }));
+  // Toque corto (sin arrastrar) sobre una flecha: datos de esa estación
+  let toque = null;
+  lienzo.addEventListener('pointerdown', e => { toque = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  lienzo.addEventListener('pointerup', e => {
+    if (!toque || Math.hypot(e.clientX - toque.x, e.clientY - toque.y) > 8 || performance.now() - toque.t > 500) return;
+    const r = lienzo.getBoundingClientRect();
+    const est = viento.estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, camara, r.width, r.height, MOVIL ? 34 : 22);
+    if (est || estElegida) { estElegida = est && est.id; pintarEstacion(); }
+  });
 
   window.addEventListener('resize', ajustar);
   ajustar();
@@ -601,6 +626,8 @@ function moverAPie(dt) {
     + ' · ' + Math.round(alturaOjo / EXAG_RELIEVE * 1000) + ' m sobre el suelo';
   const w = viento && viento.visible && viento.vientoEn(p.x, p.z);
   if (w) aqui.textContent += ' · 💨 ' + Math.round(w.kmh) + ' km/h' + (w.kmh >= 1 ? ' del ' + rumbo(w.dir) : '');
+  const ec = viento && viento.visible && viento.estacionCerca(p.x, p.z);
+  if (ec && ec.km < 15) aqui.textContent += ' · Estación más cercana: ' + ec.e.nombre + ' (' + ec.km.toFixed(1) + ' km), ' + textoViento(ec.e);
 }
 function alTeclado(e) {
   if (e.key === 'Escape') { if (aPie) alternarPie(); else cerrar(); return; }
@@ -697,11 +724,17 @@ async function datosFrame(fr) {
   return p;
 }
 
+function ponerHora(epoch) {
+  const f = new Date(epoch * 1000);
+  raiz.querySelector('.r3-hora').textContent = f.toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })
+    + (Date.now() / 1000 - epoch > 86400 ? ' (' + f.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short' }) + ')' : '');
+}
 async function pintarFrame(i) {
   const fr = frames[i];
   if (!fr) return;
+  if (fr.soloViento) { pintarInfoViento(fr.epoch); ponerHora(fr.epoch); msg(''); return; }
   const datos = await datosFrame(fr);
-  if (frames[idxFrame] !== fr || !abierta) return; // ya se pidió otro
+  if (frames[idxFrame] !== fr || !abierta || !conLluvia()) return; // ya se pidió otro
   campoActual = datos;
   const { campo, nieve } = datos;
   const pos = nube.geometry.attributes.position.array, col = nube.geometry.attributes.color.array;
@@ -724,9 +757,7 @@ async function pintarFrame(i) {
   nube.visible = true;
   repartirGotas(campo, nieve);
   pintarInfoViento(fr.epoch);
-  const f = new Date(fr.epoch * 1000);
-  raiz.querySelector('.r3-hora').textContent = f.toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })
-    + (Date.now() / 1000 - fr.epoch > 86400 ? ' (' + f.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short' }) + ')' : '');
+  ponerHora(fr.epoch);
   // Sin lluvia el aviso se quita solo, para que se vea el viento
   const aviso = 'Sin lluvia en la zona en este momento';
   msg(hayLluvia ? '' : aviso);
@@ -775,7 +806,7 @@ function pararPlay() { reproduciendo = false; clearTimeout(temporizador); raiz.q
 function alternarPlay() {
   if (reproduciendo) { pararPlay(); return; }
   reproduciendo = true; raiz.querySelector('[data-a=play]').textContent = '⏸';
-  frames.forEach(datosFrame); // precarga
+  frames.forEach(f => { if (f.tiles) datosFrame(f); }); // precarga
   const paso = () => {
     if (!reproduciendo) return;
     irAFrame(idxFrame >= frames.length - 1 ? 0 : idxFrame + 1);
@@ -785,17 +816,17 @@ function alternarPlay() {
 }
 
 async function cargarFrames() {
+  cargandoRadar = true;
+  let lista = [];
   try {
     const r = await fetch(BASE_DATOS + 'radar_tiles/manifest.json?v=' + Date.now());
     const todos = await r.json();
     const lim = Date.now() / 1000 - VENTANA_H * 3600;
-    frames = (todos || []).filter(f => f.epoch >= lim && f.tiles && f.tiles.length && f.z === Z_RADAR);
-    if (!frames.length && todos && todos.length) frames = todos.slice(-1);
-  } catch (e) { frames = []; }
-  const rg = raiz.querySelector('input[type=range]');
-  rg.max = Math.max(0, frames.length - 1);
-  if (!frames.length) { msg('No hay datos de radar disponibles ahora mismo'); return; }
-  irAFrame(frames.length - 1);
+    lista = (todos || []).filter(f => f.epoch >= lim && f.tiles && f.tiles.length && f.z === Z_RADAR);
+    if (!lista.length && todos && todos.length) lista = todos.slice(-1);
+  } catch (e) { lista = []; }
+  framesRadar = lista; cargandoRadar = false;
+  if (conLluvia() && abierta) ponerLinea();
 }
 
 /* ── Viento de las estaciones ───────────────────────────────────── */
@@ -804,6 +835,7 @@ async function cargarFrames() {
 // prueba), se trae history_24h.json para poder seguir al radar en el tiempo.
 let datosViento = [];
 async function cargarViento() {
+  vientoPedido = true;
   const global = typeof window !== 'undefined' && Array.isArray(window.historyData) ? window.historyData : null;
   if (global && global.length) usarViento(global);
   if (global && global.length > 3) return;
@@ -819,6 +851,7 @@ async function cargarViento() {
 function usarViento(historia) {
   datosViento = prepararDatos(historia, xDe, zDe);
   viento.ponerDatos(datosViento, frames[idxFrame]?.epoch);
+  if (!conLluvia()) ponerLinea();
   pintarInfoViento(frames[idxFrame]?.epoch);
 }
 function pintarInfoViento(epoch) {
@@ -832,16 +865,75 @@ function pintarInfoViento(epoch) {
   const dom = Math.hypot(sx, sz) > 0.5 * con.length ? ' · predomina del ' + rumbo(Math.atan2(-sx, sz) * 180 / Math.PI) : '';
   const hora = new Date(s.epoch * 1000).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' });
   const desfase = epoch && Math.abs(s.epoch - epoch) > 1800 ? ' (la más cercana a la hora del radar)' : '';
+  pintarEstacion();
   raiz.querySelector('.r3-vtxt').textContent = '💨 Viento medido a las ' + hora + desfase + ' en ' + s.est.length
     + ' estaciones: media ' + Math.round(media) + ' km/h' + dom + '.';
 }
-function alternarViento() {
-  viento.visible = !viento.visible;
-  raiz.querySelector('[data-a=viento]').classList.toggle('on', viento.visible);
-  raiz.querySelector('.r3-viento').classList.toggle('off', !viento.visible);
+let estElegida = null;
+function textoViento(e) {
+  if (e.kmh < 1) return 'en calma';
+  const d = Math.round(e.dir);
+  return 'del ' + rumbo(d) + ' (' + d + '°) · ' + (e.kmh < 10 ? e.kmh.toFixed(1) : Math.round(e.kmh)) + ' km/h';
+}
+function pintarEstacion() {
+  const caja = raiz.querySelector('.r3-est');
+  const s = viento && viento.actual;
+  const e = estElegida && s && s.est.find(x => x.id === estElegida);
+  if (!e || !viento.visible) { caja.hidden = true; return; }
+  const t = raiz.querySelector('.r3-est-txt');
+  t.textContent = '';
+  const b = document.createElement('b'); b.textContent = '📍 ' + e.nombre; t.appendChild(b);
+  const l = (txt) => { const d = document.createElement('div'); d.textContent = txt; t.appendChild(d); };
+  if (e.id && e.id !== e.nombre) l(e.id);
+  l('💨 Viento ' + textoViento(e));
+  if (e.racha != null) l('Racha ' + Math.round(e.racha) + ' km/h');
+  if (e.kmh >= 1) l('Sopla hacia el ' + rumbo(e.dir + 180));
+  if (e.hora) l('Medido a las ' + e.hora);
+  caja.hidden = false;
+}
+/* ── Qué se ve: solo lluvia, solo viento o ambos ─────────────────── */
+// Solo se descarga lo que se ve: sin lluvia no se piden los tiles del radar y
+// sin viento no se pide history_24h.json. La elección se recuerda.
+let modo = (() => { try { return localStorage.getItem('meteo_3d_modo') || 'ambos'; } catch (e) { return 'ambos'; } })();
+if (!['lluvia', 'viento', 'ambos'].includes(modo)) modo = 'ambos';
+const conLluvia = () => modo !== 'viento', conViento = () => modo !== 'lluvia';
+let framesRadar = null, cargandoRadar = false, vientoPedido = false;
+function aplicarModo(m) {
+  modo = m;
+  try { localStorage.setItem('meteo_3d_modo', m); } catch (e) { /* sin almacenamiento */ }
+  raiz.querySelectorAll('[data-modo]').forEach(b => b.classList.toggle('on', b.dataset.modo === m));
+  raiz.querySelector('.r3-t').textContent = m === 'lluvia' ? '🌧 Radar de lluvia 3D' : m === 'viento' ? '💨 Viento 3D' : '🌧 Radar y viento 3D';
+  if (!conLluvia()) { campoActual = null; nube.visible = false; gotas.geometry.setDrawRange(0, 0); }
+  viento.visible = conViento();
+  raiz.querySelector('.r3-viento').classList.toggle('off', !conViento());
+  raiz.querySelector('.r3-esc').classList.toggle('off', !conLluvia());
+  if (conViento() && !vientoPedido) cargarViento();
+  if (conLluvia() && !framesRadar && !cargandoRadar) cargarFrames();
+  ponerLinea();
+  pintarEstacion();
+}
+// La línea de tiempo son los frames del radar o, sin lluvia, las instantáneas de las estaciones
+function ponerLinea() {
+  const antes = frames[idxFrame]?.epoch;
+  if (conLluvia()) frames = framesRadar || [];
+  else {
+    const lim = Date.now() / 1000 - VENTANA_H * 3600;
+    frames = datosViento.filter(d => d.epoch >= lim).map(d => ({ epoch: d.epoch, soloViento: true }));
+    if (!frames.length && datosViento.length) frames = [{ epoch: datosViento[datosViento.length - 1].epoch, soloViento: true }];
+  }
+  const rg = raiz.querySelector('input[type=range]');
+  rg.max = Math.max(0, frames.length - 1);
+  if (!frames.length) {
+    msg(conLluvia() ? (framesRadar ? 'No hay datos de radar disponibles ahora mismo' : '⏳ Cargando radar…') : '⏳ Cargando viento…');
+    return;
+  }
+  let i = frames.length - 1;
+  if (antes) { let md = Infinity; frames.forEach((f, k) => { const d = Math.abs(f.epoch - antes); if (d < md) { md = d; i = k; } }); }
+  irAFrame(i);
 }
 
 /* ── Bucle y ciclo de vida ──────────────────────────────────────── */
+const tamBuf = new Vector2();
 function bucle(t) {
   anim = requestAnimationFrame(bucle);
   if (document.hidden) { tPrev = t; return; }
@@ -850,8 +942,10 @@ function bucle(t) {
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
   if (aPie) moverAPie(dt); else controles.update();
-  if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2);
-  else viento.actualizar(dt, controles.target.x, controles.target.z, camara.position.distanceTo(controles.target));
+  renderer.getDrawingBufferSize(tamBuf);
+  const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
+  if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
+  else viento.actualizar(dt, controles.target.x, controles.target.z, camara.position.distanceTo(controles.target), res, niebla);
   renderer.render(escena, camara);
 }
 
@@ -862,9 +956,8 @@ export function abrir(opciones) {
   if (!raiz) { crearDom(); crearEscena(); cargarSuelo(); if (SIN_CERRAR) raiz.querySelector('[data-a=cerrar]').style.display = 'none'; }
   else { raiz.style.display = ''; ajustar(); }
   cacheFrames = new Map();  // datos frescos en cada apertura
-  msg('⏳ Cargando radar…');
-  cargarFrames();
-  cargarViento();
+  framesRadar = null; vientoPedido = false; frames = [];
+  aplicarModo(modo);
   t0 = performance.now(); tPrev = 0;
   anim = requestAnimationFrame(bucle);
   document.addEventListener('keydown', alTeclado);

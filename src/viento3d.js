@@ -8,12 +8,18 @@
    estaciones: a más de ~14 km de la más próxima no se dibuja nada, para no
    inventar viento donde nadie mide.
 
-   Las partículas se mueven a ras de suelo (siguen el relieve) con su estela,
-   de color según la velocidad. La velocidad en pantalla se escala con la
+   Las partículas vuelan a entre ~90 y ~450 m sobre el suelo (siguen el
+   relieve) con una estela gruesa (cintas con anchura fija en píxeles, no
+   líneas de 1 px), de color según la velocidad.
+   Cada estación lleva una flecha con su dirección y velocidad; al tocarla se
+   ven sus datos. La velocidad en pantalla se escala con la
    distancia de la cámara (como en Windy): desde arriba se ve el flujo de toda
    la comarca y a pie pasan junto a la cámara sin salir disparadas.
 */
-import { BufferGeometry, BufferAttribute, LineSegments, LineBasicMaterial, Color } from 'three';
+import {
+  BufferGeometry, BufferAttribute, Mesh, ShaderMaterial, Color, InstancedMesh, Shape, ShapeGeometry,
+  MeshBasicMaterial, Object3D, Vector3, DoubleSide,
+} from 'three';
 
 const CELDA = 1;            // km de escena por celda del campo
 const R_LLENO = 6;          // hasta aquí de una estación, campo completo
@@ -57,13 +63,34 @@ export function prepararDatos(historia, xDe, zDe) {
       if (lat == null || lon == null || v == null || v < 0 || v > 200) return;
       if (v > 0 && dir == null) return;
       const a = (dir || 0) * Math.PI / 180;
-      est.push({ x: xDe(lon), z: zDe(lat), dx: -Math.sin(a) * v, dz: Math.cos(a) * v, kmh: v });
+      est.push({ x: xDe(lon), z: zDe(lat), dx: -Math.sin(a) * v, dz: Math.cos(a) * v, kmh: v, dir,
+        racha: num(e.metric && e.metric.windGust), id: e.stationID || '', nombre: e.neighborhood || e.stationID || 'Estación',
+        hora: e.obsTimeLocal ? String(e.obsTimeLocal).slice(11, 16) : '' });
     });
     if (est.length) out.push({ epoch, est });
   });
   out.sort((a, b) => a.epoch - b.epoch);
   return out;
 }
+
+// Cintas: cada segmento de estela es un quad que se ensancha en pantalla (px)
+const VERT_CINTA = `
+  attribute vec3 aOtro; attribute float aLado; attribute float aAncho; attribute vec4 aColor;
+  uniform vec2 uRes; uniform vec2 uNiebla; varying vec4 vC;
+  void main(){
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vec4 a = projectionMatrix * mv;
+    vec4 b = projectionMatrix * modelViewMatrix * vec4(aOtro, 1.0);
+    vC = aColor;
+    vC.a *= 1.0 - smoothstep(uNiebla.x, uNiebla.y, -mv.z);
+    if (a.w <= 0.0 || b.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vC.a = 0.0; return; }
+    vec2 d = (b.xy / b.w - a.xy / a.w) * uRes;
+    float l = length(d);
+    vec2 n = l > 1e-4 ? vec2(-d.y, d.x) / l : vec2(0.0, 1.0);
+    a.xy += n * aLado * aAncho * 2.0 / uRes * a.w;   // aAncho: media anchura en px
+    gl_Position = a;
+  }`;
+const FRAG_CINTA = `varying vec4 vC; void main(){ if (vC.a < 0.01) discard; gl_FragColor = vC; }`;
 
 export function crearViento({ escena, sueloEn, movil }) {
   const N = movil ? 1600 : 4500;          // partículas
@@ -75,16 +102,69 @@ export function crearViento({ escena, sueloEn, movil }) {
   const alto = new Float32Array(N), edad = new Float32Array(N), vida = new Float32Array(N), reloj = new Float32Array(N);
   const vel = new Float32Array(N);
 
+  const ANCHO = movil ? 3.2 : 3.6;          // px (CSS) de la cabeza; la cola se afina
   const g = new BufferGeometry();
-  const pos = new Float32Array(N * SEG * 2 * 3), col = new Float32Array(N * SEG * 2 * 4);
+  const NV = N * SEG * 4;
+  const pos = new Float32Array(NV * 3), otro = new Float32Array(NV * 3), col = new Float32Array(NV * 4);
+  const lado = new Float32Array(NV), ancho = new Float32Array(NV);
+  const idx = new Uint32Array(N * SEG * 6);
+  for (let sgm = 0, i = 0; sgm < N * SEG; sgm++) {
+    const b = sgm * 4;
+    idx[i++] = b; idx[i++] = b + 1; idx[i++] = b + 2; idx[i++] = b + 2; idx[i++] = b + 1; idx[i++] = b + 3;
+    lado[b] = -1; lado[b + 1] = 1; lado[b + 2] = 1; lado[b + 3] = -1;   // en el otro extremo la normal sale al revés
+  }
+  g.setIndex(new BufferAttribute(idx, 1));
   g.setAttribute('position', new BufferAttribute(pos, 3));
-  g.setAttribute('color', new BufferAttribute(col, 4));
-  // Mezcla normal (no aditiva): sobre la ortofoto clara las estelas aditivas casi no se veían
-  const mat = new LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
-  const lineas = new LineSegments(g, mat);
+  g.setAttribute('aOtro', new BufferAttribute(otro, 3));
+  g.setAttribute('aColor', new BufferAttribute(col, 4));
+  g.setAttribute('aLado', new BufferAttribute(lado, 1));
+  g.setAttribute('aAncho', new BufferAttribute(ancho, 1));
+  const mat = new ShaderMaterial({
+    vertexShader: VERT_CINTA, fragmentShader: FRAG_CINTA, transparent: true, depthWrite: false, side: DoubleSide,
+    uniforms: { uRes: { value: [1, 1] }, uNiebla: { value: [260, 520] } },
+  });
+  const lineas = new Mesh(g, mat);
   lineas.frustumCulled = false;
   lineas.renderOrder = 1;
   escena.add(lineas);
+
+  // Flechas de las estaciones (apuntan hacia donde va el aire)
+  const MAX_EST = 600;
+  const forma = new Shape();
+  forma.moveTo(0, -0.5); forma.lineTo(0.32, -0.02); forma.lineTo(0.11, -0.02); forma.lineTo(0.11, 0.5);
+  forma.lineTo(-0.11, 0.5); forma.lineTo(-0.11, -0.02); forma.lineTo(-0.32, -0.02); forma.closePath();
+  const geoFlecha = new ShapeGeometry(forma); geoFlecha.rotateX(-Math.PI / 2); // punta hacia -z
+  const flechas = new InstancedMesh(geoFlecha, new MeshBasicMaterial({ side: DoubleSide, transparent: true, opacity: 0.95, depthWrite: false }), MAX_EST);
+  flechas.count = 0; flechas.frustumCulled = false; flechas.renderOrder = 3;
+  // Borde oscuro (la misma flecha algo mayor, debajo) para distinguirlas de las estelas
+  const bordes = new InstancedMesh(geoFlecha, new MeshBasicMaterial({ color: 0x0b1220, side: DoubleSide, transparent: true, opacity: 0.85, depthWrite: false }), MAX_EST);
+  bordes.count = 0; bordes.frustumCulled = false; bordes.renderOrder = 2;
+  escena.add(bordes);
+  escena.add(flechas);
+  const aux = new Object3D(), cFl = new Color();
+  let tamFlechas = -1;
+  function colocarFlechas(dist) {
+    if (!actual) { flechas.count = bordes.count = 0; return; }
+    const tam = Math.max(0.12, Math.min(9, dist * 0.03));
+    if (Math.abs(tam - tamFlechas) < tamFlechas * 0.03) return;
+    tamFlechas = tam;
+    const est = actual.est;
+    flechas.count = bordes.count = Math.min(MAX_EST, est.length);
+    for (let i = 0; i < flechas.count; i++) {
+      const e = est[i];
+      const f = e.kmh < 1 ? 0.45 : 0.75 + Math.min(1, e.kmh / 30) * 0.6;
+      aux.position.set(e.x, sueloEn(e.x, e.z) + 0.15 + tam * 0.1, e.z);
+      aux.rotation.set(0, e.kmh < 1 ? 0 : Math.atan2(-e.dx, -e.dz), 0);
+      aux.scale.set(tam * f, 1, tam * f);
+      aux.updateMatrix();
+      flechas.setMatrixAt(i, aux.matrix);
+      aux.position.y -= 0.01; aux.scale.set(tam * f * 1.3, 1, tam * f * 1.3); aux.updateMatrix();
+      bordes.setMatrixAt(i, aux.matrix);
+      flechas.setColorAt(i, e.kmh < 1 ? cFl.set(0x94a3b8) : colorVel(e.kmh, cFl));
+    }
+    flechas.instanceMatrix.needsUpdate = true; bordes.instanceMatrix.needsUpdate = true;
+    if (flechas.instanceColor) flechas.instanceColor.needsUpdate = true;
+  }
 
   // Campo de viento en rejilla (se rehace al cambiar de instantánea)
   let campo = null; // {x0,z0,nx,nz,u:Float32Array,w:Float32Array,m:Float32Array}
@@ -140,7 +220,7 @@ export function crearViento({ escena, sueloEn, movil }) {
     }
     edad[q] = 0; reloj[q] = 0;
     vida[q] = ok ? 2.5 + Math.random() * 3.5 : 0.3 + Math.random() * 0.5; // si no hay sitio, se reintenta pronto
-    alto[q] = 0.12 + Math.random() * 0.5;
+    alto[q] = 0.35 + Math.random() * 1.45;   // ~90–450 m reales (relieve ×4)
     const y = sueloEn(x, z) + alto[q];
     for (let s = 0; s < T; s++) { const o = q * T + s; px[o] = x; py[o] = y; pz[o] = z; }
     vel[q] = ok ? -1 : -2; // -2: partícula «vacía», no se dibuja
@@ -148,13 +228,16 @@ export function crearViento({ escena, sueloEn, movil }) {
   let iniciadas = false;
   const tmpC = new Color();
 
-  function actualizar(dt, cx, cz, distCam) {
+  function actualizar(dt, cx, cz, distCam, res, niebla) {
     if (!visible || !campo) { g.setDrawRange(0, 0); return; }
+    mat.uniforms.uRes.value = [res[0], res[1]]; mat.uniforms.uNiebla.value = niebla;
+    colocarFlechas(distCam);
     const escala = Math.max(2, distCam);
     const radio = Math.max(2.5, escala * 0.9);
     const kv = K_VEL * escala;
     if (!iniciadas) { for (let q = 0; q < N; q++) { nacer(q, cx, cz, radio); edad[q] = Math.random() * vida[q]; } iniciadas = true; }
-    let v = 0, c = 0;
+    let sg = 0;
+    const pr = res[2] || 1;
     for (let q = 0; q < N; q++) {
       edad[q] += dt;
       const h = q * T;
@@ -178,15 +261,20 @@ export function crearViento({ escena, sueloEn, movil }) {
       colorVel(kmh, tmpC);
       for (let k = 0; k < SEG; k++) {
         const a0 = fade * (1 - 0.85 * k / SEG), a1 = fade * (1 - 0.85 * (k + 1) / SEG);
-        pos[v++] = px[h + k]; pos[v++] = py[h + k]; pos[v++] = pz[h + k];
-        pos[v++] = px[h + k + 1]; pos[v++] = py[h + k + 1]; pos[v++] = pz[h + k + 1];
-        col[c++] = tmpC.r; col[c++] = tmpC.g; col[c++] = tmpC.b; col[c++] = a0;
-        col[c++] = tmpC.r; col[c++] = tmpC.g; col[c++] = tmpC.b; col[c++] = a1;
+        const w0 = ANCHO * pr * (1 - 0.6 * k / SEG) * 0.5, w1 = ANCHO * pr * (1 - 0.6 * (k + 1) / SEG) * 0.5;
+        const A = h + k, B = h + k + 1;
+        for (let e = 0; e < 4; e++) {
+          const yo = e < 2 ? A : B, el = e < 2 ? B : A, vv = sg * 4 + e;
+          pos[vv * 3] = px[yo]; pos[vv * 3 + 1] = py[yo]; pos[vv * 3 + 2] = pz[yo];
+          otro[vv * 3] = px[el]; otro[vv * 3 + 1] = py[el]; otro[vv * 3 + 2] = pz[el];
+          col[vv * 4] = tmpC.r; col[vv * 4 + 1] = tmpC.g; col[vv * 4 + 2] = tmpC.b; col[vv * 4 + 3] = e < 2 ? a0 : a1;
+          ancho[vv] = e < 2 ? w0 : w1;
+        }
+        sg++;
       }
     }
-    g.attributes.position.needsUpdate = true;
-    g.attributes.color.needsUpdate = true;
-    g.setDrawRange(0, v / 3);
+    ['position', 'aOtro', 'aColor', 'aAncho'].forEach(a => { g.attributes[a].needsUpdate = true; });
+    g.setDrawRange(0, sg * 6);
   }
 
   // Elige la instantánea más cercana a un momento (epoch en s). Devuelve la elegida.
@@ -197,7 +285,7 @@ export function crearViento({ escena, sueloEn, movil }) {
       let md = Infinity;
       for (const d of datos) { const x = Math.abs(d.epoch - epoch); if (x < md) { md = x; mejor = d; } }
     }
-    if (mejor !== actual) { actual = mejor; construirCampo(mejor); }
+    if (mejor !== actual) { actual = mejor; construirCampo(mejor); tamFlechas = -1; }
     return actual;
   }
 
@@ -208,6 +296,26 @@ export function crearViento({ escena, sueloEn, movil }) {
     vientoEn(x, z) { const s = vientoEn(x, z); return s.m > 0.3 ? { kmh: Math.hypot(s.u, s.w), dir: Math.atan2(-s.u, s.w) * 180 / Math.PI } : null; },
     get actual() { return actual; },
     get visible() { return visible; },
-    set visible(b) { visible = b; lineas.visible = b; },
+    set visible(b) { visible = b; lineas.visible = b; flechas.visible = b; bordes.visible = b; },
+    // Estación más cercana a un punto de la pantalla (px CSS), a menos de maxPx
+    estacionEnPantalla(sx, sy, camara, w, h, maxPx) {
+      if (!actual || !visible) return null;
+      let mejor = null, md = maxPx * maxPx;
+      const p = new Vector3();
+      for (const e of actual.est) {
+        p.set(e.x, sueloEn(e.x, e.z) + 0.2, e.z).project(camara);
+        if (p.z > 1) continue;
+        const d = ((p.x + 1) / 2 * w - sx) ** 2 + ((1 - p.y) / 2 * h - sy) ** 2;
+        if (d < md) { md = d; mejor = e; }
+      }
+      return mejor;
+    },
+    // Estación más cercana a un punto de la escena (km)
+    estacionCerca(x, z) {
+      if (!actual) return null;
+      let mejor = null, md = Infinity;
+      for (const e of actual.est) { const d = (e.x - x) ** 2 + (e.z - z) ** 2; if (d < md) { md = d; mejor = e; } }
+      return mejor && { e: mejor, km: Math.sqrt(md) };
+    },
   };
 }
