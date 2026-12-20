@@ -4964,7 +4964,7 @@ HTML_BASE = """<!DOCTYPE html>
   <div id="ctrl-radar">
     <label title="Radar de lluvia (tecla R)"><input type="checkbox" id="radar-chk"> 📡 Radar</label>
     <span id="radar-fuera-rango" title="Radar disponible: en vivo (~2h vía RainViewer) y hasta ~48h atrás (archivo propio)">⚠ sin radar aquí</span>
-    <button type="button" id="btn-radar3d" onclick="abrirRadar3D()" title="Ver el radar en 3D: columnas más altas cuanto más intensa la lluvia, con gotas cayendo">🧊 3D</button>
+    <button type="button" id="btn-radar3d" onclick="abrirRadar3D()" title="Ver el radar en 3D: nube más alta cuanto más intensa la lluvia, gotas cayendo y partículas con el viento real de las estaciones">🧊 3D</button>
   </div>
   <div class="sep"></div>
   <div id="ctrl-fuentes" title="Qué fuentes de datos se ven en el mapa">
@@ -5172,7 +5172,7 @@ HTML_BASE = """<!DOCTYPE html>
 /* Radar 3D (radar3d.js, three.js empaquetado): solo se descarga al pulsar «🧊 3D» */
 function abrirRadar3D(){
   var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
-  import('/radar3d.js?v=2').then(function(m){ m.abrir(); })
+  import('/radar3d.js?v=3').then(function(m){ m.abrir(); })
     .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
     .then(function(){ if(b) b.textContent='🧊 3D'; });
 }

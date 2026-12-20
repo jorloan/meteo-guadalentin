@@ -18,6 +18,10 @@
    cierra cuanto más llueve.
    El suelo es la ortofoto de Esri con el relieve real (tiles Terrarium de
    AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él.
+   Viento (botón «💨 Viento», src/viento3d.js): partículas con estela que
+   siguen el viento medido por las estaciones (dirección y velocidad reales,
+   interpoladas solo cerca de las estaciones), sincronizado con la hora del
+   radar.
 
    Fuente legible: src/radar3d.js. Lo que carga la web es /radar3d.js, que
    se genera con esbuild (incluye solo las partes de three.js que se usan):
@@ -29,6 +33,7 @@ import {
   LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
 
 /* ── Zona y escalas ─────────────────────────────────────────────── */
 // Misma ventana que archiva mapa_totana.py (RADAR_LAT/LON_MIN/MAX).
@@ -144,6 +149,16 @@ function alturaEn(lat, lon) {
   if (px < 0 || py < 0 || px >= relieve.w || py >= relieve.h) return 0;
   return Math.max(0, relieve.datos[py * relieve.w + px]) / 1000 * EXAG_RELIEVE;
 }
+// Igual, pero interpolando entre píxeles (sin escalones): para lo que se mueve sobre el suelo
+function alturaSuave(lat, lon) {
+  if (!relieve) return 0;
+  const fx = pxDeLon(lon, relieve.z) - relieve.ox - 0.5, fy = pyDeLat(lat, relieve.z) - relieve.oy - 0.5;
+  const i = Math.floor(fx), j = Math.floor(fy);
+  if (i < 0 || j < 0 || i >= relieve.w - 1 || j >= relieve.h - 1) return alturaEn(lat, lon);
+  const tx = fx - i, ty = fy - j, d = relieve.datos, k = j * relieve.w + i;
+  const h = (d[k] * (1 - tx) + d[k + 1] * tx) * (1 - ty) + (d[k + relieve.w] * (1 - tx) + d[k + relieve.w + 1] * tx) * ty;
+  return Math.max(0, h) / 1000 * EXAG_RELIEVE;
+}
 async function cargarRelieve() {
   const m = await mosaico('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png', MOVIL ? 8 : 9, true, false);
   if (!m) return;
@@ -181,7 +196,7 @@ const baseEn = (k, e) => BASE_NUBE - e * 0.22;
 const cimaEn = (k, e) => BASE_NUBE + e * (0.7 + 0.25 * onda(NODO_X[k], NODO_Z[k]));
 
 /* ── Estado de la vista ─────────────────────────────────────────── */
-let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca;
+let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento;
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
@@ -213,6 +228,10 @@ function crearDom() {
     @media (max-width:768px){#r3d .r3-mas{display:none}}
     #r3d .r3-esc{display:flex;height:8px;border-radius:4px;overflow:hidden;max-width:360px}
     #r3d .r3-esc span{flex:1}
+    #r3d .r3-viento{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.72rem;color:#cbd5e1}
+    #r3d .r3-viento.off{display:none}
+    #r3d .r3-vesc{display:inline-flex;gap:0;border-radius:4px;overflow:hidden;font-size:.62rem;font-weight:700}
+    #r3d .r3-vesc span{padding:0 5px;color:#0b1220}
     #r3d .r3-msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0b1220dd;padding:10px 14px;
       border-radius:10px;font-size:.9rem;pointer-events:none}
     #r3d .r3-pad{position:absolute;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
@@ -226,7 +245,8 @@ function crearDom() {
       #r3d .r3-aqui{bottom:calc(240px + env(safe-area-inset-bottom));right:12px;left:auto}}
   </style>
   <div class="r3-bar">
-    <span class="r3-t">🌧 Radar de lluvia 3D</span>
+    <span class="r3-t">🌧 Radar y viento 3D</span>
+    <button type="button" data-a="viento" class="on" title="Mostrar u ocultar las partículas de viento de las estaciones">💨<span class="r3-txt"> Viento</span></button>
     <button type="button" data-a="pie" title="Bajar al suelo y moverse bajo la lluvia">🚶 Bajo la lluvia</button>
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
     <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
@@ -248,8 +268,11 @@ function crearDom() {
       <span class="r3-hora">--:--</span>
     </div>
     <div class="r3-esc" title="Intensidad del eco (dBZ)"></div>
+    <div class="r3-viento"><span class="r3-vtxt">💨 Cargando viento de las estaciones…</span>
+      <span class="r3-vesc" title="Velocidad del viento (km/h)"></span></div>
     <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
-      Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Relieve exagerado ×${EXAG_RELIEVE}.
+      Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Las estelas siguen el viento medido
+      por las estaciones (solo cerca de ellas). Relieve exagerado ×${EXAG_RELIEVE}.
       Arrastra para girar, rueda o pellizco para acercar</span>.</div>
     <div class="r3-ley r3-ley-pie" style="display:none">A pie bajo la lluvia: arrastra para mirar alrededor y muévete con las flechas
       <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
@@ -266,7 +289,15 @@ function crearDom() {
     else if (a === 'vista') { if (aPie) alternarPie(); vistaInicial(); }
     else if (a === 'play') alternarPlay();
     else if (a === 'pie') alternarPie();
+    else if (a === 'viento') alternarViento();
   });
+  const vesc = raiz.querySelector('.r3-vesc');
+  ESCALA_VIENTO.forEach(([v, c], i) => {
+    const s = document.createElement('span'); s.style.background = c;
+    s.textContent = i === ESCALA_VIENTO.length - 1 ? v + '+' : v; vesc.appendChild(s);
+  });
+  const kmh = document.createElement('span'); kmh.textContent = 'km/h'; kmh.style.cssText = 'color:#cbd5e1;padding-left:4px';
+  vesc.appendChild(kmh);
   // Botones de movimiento: se mueven mientras se mantienen pulsados
   raiz.querySelectorAll('[data-m]').forEach(b => {
     const m = b.dataset.m;
@@ -334,6 +365,7 @@ function crearEscena() {
   crearNube();
   crearGotas();
   crearGotasCerca();
+  viento = crearViento({ escena, sueloEn: sueloSuaveEn, movil: MOVIL });
 
   // Pueblos de referencia (tamaño fijo en pantalla, sirven igual desde arriba que a pie)
   [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
@@ -522,6 +554,7 @@ function alternarPie() {
   camara.updateProjectionMatrix();
 }
 const sueloEn = (x, z) => alturaEn(-z / KZ + LAT0, x / KX + LON0);
+const sueloSuaveEn = (x, z) => alturaSuave(-z / KZ + LAT0, x / KX + LON0);
 // dBZ suavizado y nieve en un punto de la escena (del frame que se ve)
 function ecoEn(x, z) {
   if (!campoActual) return { d: SIN_ECO, nieve: false };
@@ -566,6 +599,8 @@ function moverAPie(dt) {
   aqui.textContent = (e.d < DBZ_MIN ? 'Sin eco de radar aquí' : e.d < DBZ_GOTAS ? 'Nube o llovizna (' + Math.round(e.d) + ' dBZ)'
     : (e.nieve ? 'Nieve' : 'Lluvia') + ' ~' + r.toFixed(r < 10 ? 1 : 0) + ' mm/h (' + Math.round(e.d) + ' dBZ)')
     + ' · ' + Math.round(alturaOjo / EXAG_RELIEVE * 1000) + ' m sobre el suelo';
+  const w = viento && viento.visible && viento.vientoEn(p.x, p.z);
+  if (w) aqui.textContent += ' · 💨 ' + Math.round(w.kmh) + ' km/h' + (w.kmh >= 1 ? ' del ' + rumbo(w.dir) : '');
 }
 function alTeclado(e) {
   if (e.key === 'Escape') { if (aPie) alternarPie(); else cerrar(); return; }
@@ -688,10 +723,14 @@ async function pintarFrame(i) {
   nube.geometry.computeVertexNormals();
   nube.visible = true;
   repartirGotas(campo, nieve);
+  pintarInfoViento(fr.epoch);
   const f = new Date(fr.epoch * 1000);
   raiz.querySelector('.r3-hora').textContent = f.toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })
     + (Date.now() / 1000 - fr.epoch > 86400 ? ' (' + f.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short' }) + ')' : '');
-  msg(hayLluvia ? '' : 'Sin lluvia en la zona en este momento');
+  // Sin lluvia el aviso se quita solo, para que se vea el viento
+  const aviso = 'Sin lluvia en la zona en este momento';
+  msg(hayLluvia ? '' : aviso);
+  if (!hayLluvia) setTimeout(() => { if (raiz.querySelector('.r3-msg').textContent === aviso) msg(''); }, 2500);
 }
 
 // Gotas vistas desde arriba, repartidas en proporción a la intensidad de lluvia
@@ -759,6 +798,49 @@ async function cargarFrames() {
   irAFrame(frames.length - 1);
 }
 
+/* ── Viento de las estaciones ───────────────────────────────────── */
+// En la web se usa el historyData de la propia página (instantáneas de las
+// estaciones). Si solo tiene la última (la semilla) o no existe (página de
+// prueba), se trae history_24h.json para poder seguir al radar en el tiempo.
+let datosViento = [];
+async function cargarViento() {
+  const global = typeof window !== 'undefined' && Array.isArray(window.historyData) ? window.historyData : null;
+  if (global && global.length) usarViento(global);
+  if (global && global.length > 3) return;
+  try {
+    const r = await fetch(BASE_DATOS + 'history_24h.json?v=' + Date.now());
+    let h = await r.json();
+    if (typeof window.sinDesactivadas === 'function') h = window.sinDesactivadas(h);
+    if (Array.isArray(h) && h.length) usarViento(h);
+  } catch (e) {
+    if (!datosViento.length) raiz.querySelector('.r3-vtxt').textContent = '💨 No se pudo cargar el viento de las estaciones';
+  }
+}
+function usarViento(historia) {
+  datosViento = prepararDatos(historia, xDe, zDe);
+  viento.ponerDatos(datosViento, frames[idxFrame]?.epoch);
+  pintarInfoViento(frames[idxFrame]?.epoch);
+}
+function pintarInfoViento(epoch) {
+  if (!viento || !datosViento.length) return;
+  const s = viento.irA(epoch);
+  if (!s) return;
+  const con = s.est.filter(e => e.kmh > 0);
+  const media = s.est.reduce((a, e) => a + e.kmh, 0) / s.est.length;
+  // dirección dominante: media vectorial de las estaciones con viento
+  const sx = con.reduce((a, e) => a + e.dx, 0), sz = con.reduce((a, e) => a + e.dz, 0);
+  const dom = Math.hypot(sx, sz) > 0.5 * con.length ? ' · predomina del ' + rumbo(Math.atan2(-sx, sz) * 180 / Math.PI) : '';
+  const hora = new Date(s.epoch * 1000).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' });
+  const desfase = epoch && Math.abs(s.epoch - epoch) > 1800 ? ' (la más cercana a la hora del radar)' : '';
+  raiz.querySelector('.r3-vtxt').textContent = '💨 Viento medido a las ' + hora + desfase + ' en ' + s.est.length
+    + ' estaciones: media ' + Math.round(media) + ' km/h' + dom + '.';
+}
+function alternarViento() {
+  viento.visible = !viento.visible;
+  raiz.querySelector('[data-a=viento]').classList.toggle('on', viento.visible);
+  raiz.querySelector('.r3-viento').classList.toggle('off', !viento.visible);
+}
+
 /* ── Bucle y ciclo de vida ──────────────────────────────────────── */
 function bucle(t) {
   anim = requestAnimationFrame(bucle);
@@ -768,6 +850,8 @@ function bucle(t) {
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
   if (aPie) moverAPie(dt); else controles.update();
+  if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2);
+  else viento.actualizar(dt, controles.target.x, controles.target.z, camara.position.distanceTo(controles.target));
   renderer.render(escena, camara);
 }
 
@@ -780,6 +864,7 @@ export function abrir(opciones) {
   cacheFrames = new Map();  // datos frescos en cada apertura
   msg('⏳ Cargando radar…');
   cargarFrames();
+  cargarViento();
   t0 = performance.now(); tPrev = 0;
   anim = requestAnimationFrame(bucle);
   document.addEventListener('keydown', alTeclado);
