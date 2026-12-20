@@ -4703,7 +4703,7 @@ HTML_BASE = """<!DOCTYPE html>
     .vz-pie{font-size:.72rem;color:#64748b;text-align:center;margin:6px 0 4px}
 
     /* ── Mapa limpio: botones de parámetro, hoja de capas, ficha deslizante ── */
-    #chips-param,#btn-capas,#dp-asa{display:none}
+    #chips-param,#btn-capas,#btn-3d-movil,#dp-asa{display:none}
     #capas-velo{display:none}
     #hoja-capas{display:none}
     @media(max-width:768px){
@@ -4718,13 +4718,19 @@ HTML_BASE = """<!DOCTYPE html>
       .chip-p .ci{font-size:1.05rem}
       .chip-p .cl{font-size:.68rem;letter-spacing:-.1px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
       .chip-p.active{background:#2563eb;border-color:#2563eb;color:#fff}
+      @media(max-width:430px){ .chip-p .cl{font-size:.63rem;letter-spacing:-.2px} }
       @media(max-width:380px){
         #topbar{padding:6px;gap:4px}
         .chip-p .cl{font-size:.6rem;letter-spacing:-.2px}
-        #btn-capas,#btn-pin{width:36px!important;font-size:1.05rem!important}
+        #btn-capas,#btn-3d-movil,#btn-pin{width:36px!important;font-size:1.05rem!important}
       }
-      #btn-capas,#btn-pin{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:44px;
+      #btn-capas,#btn-3d-movil,#btn-pin{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:40px;height:44px;
         border-radius:12px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);font-size:1.2rem;cursor:pointer;padding:0}
+      /* 3D y Capas: icono encima y nombre debajo, como los parámetros */
+      #btn-capas,#btn-3d-movil{flex-direction:column;gap:1px;color:#e2e8f0;font-family:inherit;line-height:1.1}
+      #btn-capas .ci,#btn-3d-movil .ci{font-size:1.05rem}
+      #btn-capas .cl,#btn-3d-movil .cl{font-size:.6rem;font-weight:700}
+      #btn-3d-movil{background:rgba(59,130,246,.25);border-color:rgba(96,165,250,.6)}
       #ctrl-precip{position:fixed;top:60px;left:8px;right:8px;flex-wrap:wrap;justify-content:center;z-index:999}
       .leaflet-control-zoom{display:none}
       #capas-velo.open{display:block;position:fixed;inset:0;z-index:4600;background:rgba(2,6,23,.35)}
@@ -4965,7 +4971,8 @@ HTML_BASE = """<!DOCTYPE html>
     <button type="button" class="chip-p" data-v="humidity" title="Humedad (tecla H)"><span class="ci">💧</span> <span class="cl">Humedad</span></button>
     <button type="button" class="chip-p" data-v="wind" title="Viento (tecla V)"><span class="ci">💨</span> <span class="cl">Viento</span></button>
   </div>
-  <button type="button" id="btn-capas" onclick="abrirCapas()" aria-label="Capas">🧰</button>
+  <button type="button" id="btn-3d-movil" onclick="abrirRadar3D()" title="Ver lluvia y viento en 3D" aria-label="Vista 3D"><span class="ci">🧊</span><span class="cl">3D</span></button>
+  <button type="button" id="btn-capas" onclick="abrirCapas()" title="Capas: radar, fuentes de datos y opacidad" aria-label="Capas"><svg class="ci" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".55"/></svg><span class="cl">Capas</span></button>
   <div id="ctrl-precip" style="display:none"></div>
   <div class="sep"></div>
   <div id="ctrl-radar">
@@ -5179,9 +5186,10 @@ HTML_BASE = """<!DOCTYPE html>
 /* Radar 3D (radar3d.js, three.js empaquetado): solo se descarga al pulsar «🧊 3D» */
 function abrirRadar3D(){
   var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
+  var bm=document.querySelector('#btn-3d-movil .ci'); if(bm) bm.textContent='⏳';
   import('/radar3d.js?v=4').then(function(m){ m.abrir(); })
     .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
-    .then(function(){ if(b) b.textContent='🧊 3D'; });
+    .then(function(){ if(b) b.textContent='🧊 3D'; if(bm) bm.textContent='🧊'; });
 }
 </script>
 </body>
