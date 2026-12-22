@@ -30,7 +30,7 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
   PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
-  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2,
+  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2, Vector3,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
@@ -388,6 +388,13 @@ function crearEscena() {
    ['Mazarrón', 37.599, -1.314], ['Águilas', 37.406, -1.583], ['Cartagena', 37.606, -0.986], ['Pto. Lumbreras', 37.563, -1.810],
    ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]]
     .forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+  // Sierras: la etiqueta va en la cumbre (máximo del relieve Terrarium). Las
+  // secundarias solo se ven al acercarse, para no llenar la vista general.
+  SIERRAS.forEach(([nom, lat, lon, sec, ax]) => {
+    const s = etiqueta(nom, lat, lon, sec ? 'sierra2' : 'sierra');
+    if (ax != null) s.center.x = ax;  // la Tercia, a la izquierda para no pisar a Totana
+    escena.add(s);
+  });
 
   // Mirar arrastrando (solo a pie; desde arriba manda OrbitControls)
   let arrastre = null;
@@ -511,19 +518,60 @@ function crearGotasCerca() {
   escena.add(gotasCerca);
 }
 
-function etiqueta(texto, lat, lon) {
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
-  const c = cv.getContext('2d');
-  c.font = '600 30px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.lineWidth = 6; c.strokeStyle = 'rgba(11,18,32,.9)'; c.strokeText(texto, 128, 32);
-  c.fillStyle = '#fff'; c.fillText(texto, 128, 32);
+// [nombre, lat, lon de la cumbre, secundaria, ancla x (1 = el texto queda a la izquierda de la cumbre)]
+const SIERRAS = [
+  ['Sierra Espuña', 37.863, -1.574], ['Sierra de la Tercia', 37.749, -1.617, 0, 0.92], ['Sierra de Carrascoy', 37.844, -1.271],
+  ['Sierra de la Pila', 38.264, -1.190], ['Sierra de Ricote', 38.135, -1.419], ['Sierra del Carche', 38.428, -1.164],
+  ['Revolcadores', 38.067, -2.263], ['Sierra de María', 37.674, -2.199], ['Sierra de los Filabres', 37.221, -2.546],
+  ['Sierra de Almenara', 37.562, -1.534], ['Sierra Minera de Cartagena', 37.609, -0.864],
+  ['Sierra de las Moreras', 37.573, -1.341, 1], ['Sierra de la Muela', 37.603, -1.153, 1], ['Sierra de Enmedio', 37.485, -1.816, 1],
+  ['Sierra del Gigante', 37.719, -2.009, 1], ['Sierra de Mojantes', 38.109, -1.957, 1], ['Sierra de Orihuela', 38.098, -0.993, 1],
+  ['Sierra Cabrera', 37.083, -1.935, 1], ['Sierra Salinas', 38.499, -1.025, 1],
+];
+const DIST_SIERRA2 = 140;   // km de escena: más lejos, las sierras secundarias se ocultan
+
+function etiqueta(texto, lat, lon, tipo) {
+  const sierra = !!tipo;
+  if (sierra) texto = '▲ ' + texto;
+  const fuente = sierra ? 'italic 600 26px system-ui, sans-serif' : '600 30px system-ui, sans-serif';
+  const cv = document.createElement('canvas'), c = cv.getContext('2d');
+  c.font = fuente;
+  const ancho = Math.ceil(c.measureText(texto).width) + 12;
+  cv.width = Math.max(256, ancho + 8); cv.height = 64;
+  c.font = fuente; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.lineWidth = 6; c.strokeStyle = 'rgba(11,18,32,.9)'; c.strokeText(texto, cv.width / 2, 32);
+  c.fillStyle = sierra ? '#fcd9a0' : '#fff'; c.fillText(texto, cv.width / 2, 32);
   const tx = new CanvasTexture(cv); tx.colorSpace = SRGBColorSpace;
   const s = new Sprite(new SpriteMaterial({ map: tx, depthTest: false, transparent: true, sizeAttenuation: false }));
-  s.scale.set(0.16, 0.04, 1);
-  s.userData = { lat, lon };
+  const f = sierra ? (MOVIL ? 0.75 : 0.85) : 1;
+  s.scale.set(0.16 * cv.width / 256 * f, 0.04 * f, 1);
+  s.userData = { lat, lon, tipo, ancho: ancho / cv.width };  // fracción del sprite ocupada por el texto
   s.position.set(xDe(lon), 0.3, zDe(lat));
-  s.renderOrder = 10;
+  if (sierra) s.center.set(0.5, 0.15);  // la sierra, encima de su cumbre (los pueblos, centrados en el punto)
+  s.renderOrder = sierra ? 9 : 10;
   return s;
+}
+// Qué etiquetas se ven: las sierras secundarias solo de cerca, y una sierra que
+// taparía en pantalla a un pueblo (o a otra sierra más importante) se oculta.
+const _v = new Vector3(), _cajas = [];
+function visibilidadEtiquetas() {
+  const ref = aPie ? camara.position : controles.target;
+  const cerca = aPie ? 60 : (camara.position.distanceTo(controles.target) < DIST_SIERRA2 ? DIST_SIERRA2 : 0);
+  const P = camara.projectionMatrix.elements, sx = P[0], sy = P[5];
+  const prio = o => o.userData.tipo === 'sierra2' ? 2 : o.userData.tipo ? 1 : 0;
+  const lista = escena.children.filter(o => o.isSprite && o.userData.lat).sort((a, b) => prio(a) - prio(b));
+  _cajas.length = 0;
+  for (const o of lista) {
+    const t = o.userData.tipo;
+    if (t === 'sierra2' && (o.position.x - ref.x) ** 2 + (o.position.z - ref.z) ** 2 > cerca * cerca) { o.visible = false; continue; }
+    _v.copy(o.position).project(camara);
+    const dx = (0.5 - o.center.x) * o.scale.x * sx, dy = (0.5 - o.center.y) * o.scale.y * sy;  // desplazamiento por el ancla del sprite
+    if (_v.z > 1 || _v.z < -1) { o.visible = !t; continue; }
+    const hw = o.scale.x * o.userData.ancho * sx / 2, hh = o.scale.y * 0.55 * sy / 2;  // caja del texto, no del lienzo
+    const caja = [_v.x + dx - hw, _v.x + dx + hw, _v.y + dy - hh, _v.y + dy + hh];
+    if (t && _cajas.some(c => caja[0] < c[1] && caja[1] > c[0] && caja[2] < c[3] && caja[3] > c[2])) { o.visible = false; continue; }
+    o.visible = true; _cajas.push(caja);
+  }
 }
 
 function ajustar() {
@@ -946,6 +994,7 @@ function bucle(t) {
   const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
   if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
   else viento.actualizar(dt, controles.target.x, controles.target.z, camara.position.distanceTo(controles.target), res, niebla);
+  visibilidadEtiquetas();
   renderer.render(escena, camara);
 }
 
