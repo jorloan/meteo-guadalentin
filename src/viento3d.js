@@ -144,7 +144,7 @@ export function crearViento({ escena, sueloEn, movil }) {
   const aux = new Object3D(), cFl = new Color();
   let tamFlechas = -1;
   function colocarFlechas(dist) {
-    if (!actual) { flechas.count = bordes.count = 0; return; }
+    if (!actual || neutro) { flechas.count = bordes.count = 0; return; }
     const tam = Math.max(0.12, Math.min(9, dist * 0.03));
     if (Math.abs(tam - tamFlechas) < tamFlechas * 0.03) return;
     tamFlechas = tam;
@@ -169,6 +169,7 @@ export function crearViento({ escena, sueloEn, movil }) {
   // Campo de viento en rejilla (se rehace al cambiar de instantánea)
   let campo = null; // {x0,z0,nx,nz,u:Float32Array,w:Float32Array,m:Float32Array}
   let datos = [], actual = null, visible = true;
+  let neutro = false; // capa de temperatura: partículas blancas (la velocidad solo se ve en su rapidez) y sin flechas
 
   function construirCampo(snap) {
     const est = snap.est;
@@ -220,7 +221,7 @@ export function crearViento({ escena, sueloEn, movil }) {
     }
     edad[q] = 0; reloj[q] = 0;
     vida[q] = ok ? 2.5 + Math.random() * 3.5 : 0.3 + Math.random() * 0.5; // si no hay sitio, se reintenta pronto
-    alto[q] = 0.35 + Math.random() * 1.45;   // ~90–450 m reales (relieve ×4)
+    alto[q] = neutro ? 0.15 + Math.random() * 0.65 : 0.35 + Math.random() * 1.45;   // ~90–450 m reales (relieve ×4); con temperatura, ~40–200 m
     const y = sueloEn(x, z) + alto[q];
     for (let s = 0; s < T; s++) { const o = q * T + s; px[o] = x; py[o] = y; pz[o] = z; }
     vel[q] = ok ? -1 : -2; // -2: partícula «vacía», no se dibuja
@@ -261,7 +262,8 @@ export function crearViento({ escena, sueloEn, movil }) {
       // Dibujo: segmentos cabeza → cola, cada vez más tenues
       const fade = Math.min(1, edad[q] / 0.4, (vida[q] - edad[q]) / 0.6) * Math.min(1, s.m * 1.5)
         * Math.min(1, 0.5 + kmh / 10); // el aire en calma se ve menos
-      colorVel(kmh, tmpC);
+      if (neutro) tmpC.setRGB(1, 1, 1); else colorVel(kmh, tmpC);
+      const quieta = neutro && kmh < 1; // aire en calma: un punto que no se mueve, en vez de nada
       for (let k = 0; k < SEG; k++) {
         const a0 = fade * (1 - 0.85 * k / SEG), a1 = fade * (1 - 0.85 * (k + 1) / SEG);
         const w0 = ANCHO * pr * (1 - 0.6 * k / SEG) * 0.5, w1 = ANCHO * pr * (1 - 0.6 * (k + 1) / SEG) * 0.5;
@@ -272,6 +274,11 @@ export function crearViento({ escena, sueloEn, movil }) {
           otro[vv * 3] = px[el]; otro[vv * 3 + 1] = py[el]; otro[vv * 3 + 2] = pz[el];
           col[vv * 4] = tmpC.r; col[vv * 4 + 1] = tmpC.g; col[vv * 4 + 2] = tmpC.b; col[vv * 4 + 3] = e < 2 ? a0 : a1;
           ancho[vv] = e < 2 ? w0 : w1;
+        }
+        if (quieta && k === 0) for (let e = 0; e < 4; e++) { // estela mínima (~3 px) para que el punto se vea
+          const vv = (sg * 4 + e) * 3, dd = escala * 0.0016;
+          pos[vv] = px[h] + (e < 2 ? dd : -dd); otro[vv] = px[h] + (e < 2 ? -dd : dd);
+          pos[vv + 1] = otro[vv + 1] = py[h]; pos[vv + 2] = otro[vv + 2] = pz[h];
         }
         sg++;
       }
@@ -298,8 +305,10 @@ export function crearViento({ escena, sueloEn, movil }) {
     actualizar,
     vientoEn(x, z) { const s = vientoEn(x, z); return s.m > 0.3 ? { kmh: Math.hypot(s.u, s.w), dir: Math.atan2(-s.u, s.w) * 180 / Math.PI } : null; },
     get actual() { return actual; },
+    get neutro() { return neutro; },
+    set neutro(b) { if (b !== neutro) { neutro = b; iniciadas = false; tamFlechas = -1; flechas.visible = bordes.visible = visible && !b; } },
     get visible() { return visible; },
-    set visible(b) { visible = b; lineas.visible = b; flechas.visible = b; bordes.visible = b; },
+    set visible(b) { visible = b; lineas.visible = b; flechas.visible = bordes.visible = b && !neutro; },
     // Estación más cercana a un punto de la pantalla (px CSS), a menos de maxPx
     estacionEnPantalla(sx, sy, camara, w, h, maxPx) {
       if (!actual || !visible) return null;
