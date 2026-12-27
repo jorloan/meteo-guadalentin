@@ -12,7 +12,7 @@
    Debajo de la nube caen gotas (nieve: copos blancos lentos); el número de
    gotas es proporcional a la intensidad de lluvia (Marshall-Palmer,
    Z = 200·R^1.6).
-   Modo «🚶 Bajo la lluvia»: cámara a ras de suelo, se camina o vuela con los
+   Modo «🚶 A pie»: se baja al punto que marca la cruz del centro. Cámara a ras de suelo, se camina o vuela con los
    botones / teclado y se mira arrastrando; alrededor de la cámara cae una
    lluvia local con la intensidad del radar en ese punto, y la niebla se
    cierra cuanto más llueve.
@@ -35,7 +35,7 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
   PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
-  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2, Vector3,
+  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2, Vector3, MOUSE, TOUCH,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
@@ -267,6 +267,12 @@ function crearDom() {
     #r3d .r3-pad{position:absolute;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
       grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,52px);gap:6px}
     #r3d.a-pie .r3-pad{display:grid}
+    #r3d .r3-cruz{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:none;opacity:.85;
+      background:linear-gradient(#fff,#fff) 50% 50%/2px 22px no-repeat,linear-gradient(#fff,#fff) 50% 50%/22px 2px no-repeat;
+      filter:drop-shadow(0 0 2px #0b1220) drop-shadow(0 0 1px #0b1220)}
+    #r3d .r3-giro{position:absolute;right:12px;top:calc(50% - 50px);display:flex;flex-direction:column;gap:6px}
+    #r3d .r3-giro button{width:44px;height:44px;font-size:1.25rem;padding:0;background:rgba(11,18,32,.55)}
+    #r3d.a-pie .r3-cruz,#r3d.a-pie .r3-giro{display:none}
     #r3d .r3-pad button{font-size:1.25rem;padding:0;min-height:52px;background:rgba(11,18,32,.55)}
     #r3d .r3-aqui{position:absolute;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
       background:#0b1220cc;padding:6px 10px;border-radius:8px;font-size:.8rem;line-height:1.4}
@@ -285,13 +291,18 @@ function crearDom() {
       <button type="button" data-modo="viento" title="Solo el viento de las estaciones (no descarga el radar)">💨<span class="r3-txt"> Viento</span></button>
       <button type="button" data-modo="temp" title="Temperatura del aire y viento (partículas blancas)">🌡<span class="r3-txt"> Temp</span></button>
     </span>
-    <button type="button" data-a="pie" title="Bajar al suelo y moverse bajo la lluvia">🚶 Bajo la lluvia</button>
+    <button type="button" data-a="pie" title="Bajar al suelo donde está la cruz y moverse a pie">🚶 A pie</button>
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
     <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
   <div class="r3-msg">⏳ Cargando radar…</div>
   <div class="r3-aqui"></div>
   <div class="r3-est" hidden><button type="button" data-a="cerrar-est" title="Cerrar">✕</button><div class="r3-est-txt"></div></div>
+  <div class="r3-cruz" title="Aquí bajas con «A pie»"></div>
+  <div class="r3-giro">
+    <button type="button" data-m="girai" title="Girar la vista a la izquierda">⟲</button>
+    <button type="button" data-m="girad" title="Girar la vista a la derecha">⟳</button>
+  </div>
   <div class="r3-pad">
     <button type="button" data-m="sube" title="Subir (E)">⤴</button>
     <button type="button" data-m="ade" title="Avanzar (W / ↑)">⬆</button>
@@ -321,9 +332,9 @@ function crearDom() {
       <span class="r3-mas">Los números son medidas; el color entre ellos es una estimación, y sin estaciones cerca no se pinta. Relieve exagerado ×${EXAG_RELIEVE}.</span></div>
     <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
       Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Relieve exagerado ×${EXAG_RELIEVE}.
-      Arrastra para girar, rueda o pellizco para acercar</span>.</div>
+      Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-viento" style="display:none">Las estelas siguen el viento medido por las estaciones (solo cerca de ellas); las flechas son cada estación,
-      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para girar, rueda o pellizco para acercar</span>.</div>
+      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas
       <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
     <div class="r3-ley r3-cred">Nombres: NGBE, CC BY 4.0 ign.es · Foto aérea: Esri</div>
@@ -404,6 +415,11 @@ function crearEscena() {
   camara.rotation.order = 'YXZ';
   controles = new OrbitControls(camara, renderer.domElement);
   controles.enableDamping = true;
+  // Como un mapa: arrastrar (un dedo) desplaza; botón derecho, Mayús/Ctrl o dos dedos giran
+  controles.mouseButtons = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE };
+  controles.touches = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
+  controles.screenSpacePanning = false;
+  controles.zoomToCursor = true;
   controles.maxPolarAngle = Math.PI * 0.47;
   controles.minDistance = 4; controles.maxDistance = 420;
   escena.add(new HemisphereLight(0xdde8ff, 0x334155, 1.7));
@@ -639,7 +655,7 @@ function vistaInicial() {
 }
 
 /* ── Modo a pie ─────────────────────────────────────────────────── */
-const textoPie = () => (aPie ? '🛰 Vista aérea' : conLluvia() ? '🚶 Bajo la lluvia' : '🚶 A pie');
+const textoPie = () => (aPie ? '🛰 Vista aérea' : '🚶 A pie');
 function ponerLeyendas() {
   raiz.querySelector('.r3-ley-alto').style.display = !aPie && conLluvia() ? '' : 'none';
   raiz.querySelector('.r3-ley-viento').style.display = !aPie && modo === 'viento' ? '' : 'none';
@@ -655,22 +671,12 @@ function alternarPie() {
   gotasCerca.visible = aPie;
   botones.clear();
   if (aPie) {
-    // Se baja donde mira la vista aérea, mirando en la misma dirección
+    // Se baja donde mira la vista aérea, y mirando en la misma dirección
     const t = controles.target;
     const dx = t.x - camara.position.x, dz = t.z - camara.position.z;
     yaw = Math.atan2(-dx, -dz); pitch = 0.12;
     alturaOjo = 0.25;
-    // Se aterriza donde más llueve a menos de ~30 km de ese punto (si llueve en algún sitio)
-    let x = t.x, z = t.z;
-    if (campoActual) {
-      let mejor = DBZ_GOTAS - 0.01;
-      for (let k = 0; k < NG; k++) {
-        const dd = campoActual.campo[k];
-        if (dd <= mejor) continue;
-        if ((NODO_X[k] - t.x) ** 2 + (NODO_Z[k] - t.z) ** 2 > 900) continue;
-        mejor = dd; x = NODO_X[k]; z = NODO_Z[k];
-      }
-    }
+    const x = t.x, z = t.z;   // el punto de la cruz, en el centro de la pantalla
     camara.position.set(x, sueloEn(x, z) + alturaOjo, z);
     camara.near = 0.01; camara.far = 600; camara.fov = 65;
   } else {
@@ -693,6 +699,31 @@ function ecoEn(x, z) {
   if (i < 0 || j < 0 || i >= GW || j >= GH) return { d: SIN_ECO, nieve: false };
   const k = j * GW + i;
   return { d: campoActual.campo[k], nieve: !!campoActual.nieve[k], k };
+}
+
+// Vista aérea: el centro de giro va pegado al terreno, no se sale del mapa y la
+// cámara no se mete bajo una montaña
+function moverAerea(dt) {
+  const o = controles.target, c = camara.position;
+  const giro = (botones.has('girai') ? 1 : 0) - (botones.has('girad') ? 1 : 0);
+  if (giro) {
+    const a = giro * 1.1 * dt, dx = c.x - o.x, dz = c.z - o.z;
+    c.x = o.x + dx * Math.cos(a) - dz * Math.sin(a); c.z = o.z + dx * Math.sin(a) + dz * Math.cos(a);
+  }
+  // Flechas o WASD: desplazarse, más deprisa cuanto más lejos está la cámara
+  const ade = (teclas.has('w') || teclas.has('arrowup') ? 1 : 0) - (teclas.has('s') || teclas.has('arrowdown') ? 1 : 0);
+  const lat = (teclas.has('d') || teclas.has('arrowright') ? 1 : 0) - (teclas.has('a') || teclas.has('arrowleft') ? 1 : 0);
+  if (ade || lat) {
+    const v = c.distanceTo(o) * 0.7 * dt, h = Math.hypot(o.x - c.x, o.z - c.z) || 1, fx = (o.x - c.x) / h, fz = (o.z - c.z) / h;
+    const mx = (fx * ade - fz * lat) * v, mz = (fz * ade + fx * lat) * v;
+    o.x += mx; o.z += mz; c.x += mx; c.z += mz;
+  }
+  controles.update();
+  const x = Math.max(xDe(LON_MIN), Math.min(xDe(LON_MAX), o.x)), z = Math.max(zDe(LAT_MAX), Math.min(zDe(LAT_MIN), o.z));
+  const y = (sueloSuaveEn(x, z) - o.y) * Math.min(1, dt * 5);
+  c.x += x - o.x; c.z += z - o.z; c.y += y;
+  o.set(x, o.y + y, z);
+  c.y = Math.max(c.y, sueloSuaveEn(c.x, c.z) + 0.8);
 }
 
 function moverAPie(dt) {
@@ -743,7 +774,7 @@ function moverAPie(dt) {
 function alTeclado(e) {
   if (e.key === 'Escape') { if (aPie) alternarPie(); else cerrar(); return; }
   if (e.type === 'keydown') teclas.add(e.key.toLowerCase()); else teclas.delete(e.key.toLowerCase());
-  if (aPie && /^(arrow|page)/i.test(e.key)) e.preventDefault();
+  if (/^(arrow|page)/i.test(e.key)) e.preventDefault();
 }
 
 // Ortofoto + relieve: el plano se rehace con vértices a la altura real y UV de Mercator
@@ -1166,7 +1197,7 @@ function bucle(t) {
   const s = (t - t0) / 1000;
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
-  if (aPie) moverAPie(dt); else controles.update();
+  if (aPie) moverAPie(dt); else moverAerea(dt);
   renderer.getDrawingBufferSize(tamBuf);
   const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
   if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
