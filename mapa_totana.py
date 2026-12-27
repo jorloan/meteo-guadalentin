@@ -4971,14 +4971,14 @@ HTML_BASE = """<!DOCTYPE html>
     <button type="button" class="chip-p" data-v="humidity" title="Humedad (tecla H)"><span class="ci">💧</span> <span class="cl">Humedad</span></button>
     <button type="button" class="chip-p" data-v="wind" title="Viento (tecla V)"><span class="ci">💨</span> <span class="cl">Viento</span></button>
   </div>
-  <button type="button" id="btn-3d-movil" onclick="abrirRadar3D()" title="Ver lluvia y viento en 3D" aria-label="Vista 3D"><span class="ci">🧊</span><span class="cl">3D</span></button>
+  <button type="button" id="btn-3d-movil" onclick="abrirRadar3D()" title="Ver lluvia, viento o temperatura en 3D" aria-label="Vista 3D"><span class="ci">🧊</span><span class="cl">3D</span></button>
   <button type="button" id="btn-capas" onclick="abrirCapas()" title="Capas: radar, fuentes de datos y opacidad" aria-label="Capas"><svg class="ci" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".55"/></svg><span class="cl">Capas</span></button>
   <div id="ctrl-precip" style="display:none"></div>
   <div class="sep"></div>
   <div id="ctrl-radar">
     <label title="Radar de lluvia (tecla R)"><input type="checkbox" id="radar-chk"> 📡 Radar</label>
     <span id="radar-fuera-rango" title="Radar disponible: en vivo (~2h vía RainViewer) y hasta ~48h atrás (archivo propio)">⚠ sin radar aquí</span>
-    <button type="button" id="btn-radar3d" onclick="abrirRadar3D()" title="Ver el radar en 3D: nube más alta cuanto más intensa la lluvia, gotas cayendo y partículas con el viento real de las estaciones">🧊 3D</button>
+    <button type="button" id="btn-radar3d" onclick="abrirRadar3D()" title="Ver el radar en 3D: nube más alta cuanto más intensa la lluvia, gotas cayendo y partículas con el viento real de las estaciones y temperatura sobre el relieve">🧊 3D</button>
   </div>
   <div class="sep"></div>
   <div id="ctrl-fuentes" title="Qué fuentes de datos se ven en el mapa">
@@ -5187,7 +5187,7 @@ HTML_BASE = """<!DOCTYPE html>
 function abrirRadar3D(){
   var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
   var bm=document.querySelector('#btn-3d-movil .ci'); if(bm) bm.textContent='⏳';
-  import('/radar3d.js?v=5').then(function(m){ m.abrir(); })
+  import('/radar3d.js?v=6').then(function(m){ m.abrir(); })
     .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
     .then(function(){ if(b) b.textContent='🧊 3D'; if(bm) bm.textContent='🧊'; });
 }
