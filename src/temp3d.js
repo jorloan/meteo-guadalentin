@@ -222,6 +222,7 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
 
   return {
     ponerSuelo, irA, dibujarEtiquetas,
+    borrarEtiquetas() { cx.clearRect(0, 0, lienzo.width, lienzo.height); cajas = []; },
     // Rectángulos ocupados por los números en pantalla [x0, x1, y0, y1]
     get cajas() { return cajas.map(q => [q.sx - 21, q.sx + 21, q.sy - 11, q.sy + 11]); },
     ponerDatos(d, epoch) { datos = d || []; actual = null; irA(epoch); },
@@ -255,5 +256,6 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
       return mejor;
     },
     colorDe: e => cssDe(color(e)),
+    tintaDe(e) { const c = color(e); return c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 < 130 ? '#fff' : '#0b1220'; },
   };
 }

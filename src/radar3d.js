@@ -41,6 +41,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
 import { crearOrto } from './orto3d.js';
 import { crearLugares } from './lugares3d.js';
+import { crearCarteles } from './carteles3d.js';
 import { crearTemp, prepararTemp, sentidoLadera, cssDe, ESCALA_TEMP, ESCALA_DIF } from './temp3d.js';
 
 /* ── Zona y escalas ─────────────────────────────────────────────── */
@@ -207,7 +208,7 @@ const baseEn = (k, e) => BASE_NUBE - e * 0.22;
 const cimaEn = (k, e) => BASE_NUBE + e * (0.7 + 0.25 * onda(NODO_X[k], NODO_Z[k]));
 
 /* ── Estado de la vista ─────────────────────────────────────────── */
-let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp, detalle, lugares;
+let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp, detalle, lugares, carteles;
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
@@ -335,8 +336,7 @@ function crearDom() {
       Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-viento" style="display:none">Las estelas siguen el viento medido por las estaciones (solo cerca de ellas); las flechas son cada estación,
       tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
-    <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas
-      <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
+    <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas<span class="r3-mas"> (o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido). Los carteles salen de su sitio en el suelo: más grandes, más cerca; a trazos, detrás de una montaña</span>.</div>
     <div class="r3-ley r3-cred">Nombres: NGBE, CC BY 4.0 ign.es · Foto aérea: Esri</div>
   </div>`;
   document.body.appendChild(raiz);
@@ -446,6 +446,7 @@ function crearEscena() {
   lugares = crearLugares({ lienzo: raiz.querySelector('.r3-lug'), xDe, zDe, yDe: sueloSuaveEn, movil: MOVIL,
     base: import.meta.url,   // junto a radar3d.js, también en la página de prueba
     yaPuestos: PUEBLOS.map(([n, lat, lon]) => ({ n: n.replace('Pto.', 'Puerto'), x: xDe(lon), z: zDe(lat) })) });
+  carteles = crearCarteles({ lienzo: raiz.querySelector('.r3-lug'), yDe: sueloSuaveEn, movil: MOVIL });
   // Sierras: la etiqueta va en la cumbre (máximo del relieve Terrarium). Las
   // secundarias solo se ven al acercarse, para no llenar la vista general.
   SIERRAS.forEach(([nom, lat, lon, sec, ax]) => {
@@ -472,7 +473,7 @@ function crearEscena() {
   lienzo.addEventListener('pointerup', e => {
     if (!toque || Math.hypot(e.clientX - toque.x, e.clientY - toque.y) > 8 || performance.now() - toque.t > 500) return;
     const r = lienzo.getBoundingClientRect();
-    const est = (conTemp() ? temp : viento).estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, camara, r.width, r.height, MOVIL ? 34 : 22);
+    const est = aPie ? carteles.estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, MOVIL ? 24 : 16) : (conTemp() ? temp : viento).estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, camara, r.width, r.height, MOVIL ? 34 : 22);
     if (est || estElegida) { estElegida = est && est.id; pintarEstacion(); }
   });
 
@@ -603,7 +604,7 @@ function etiqueta(texto, lat, lon, tipo) {
   const s = new Sprite(new SpriteMaterial({ map: tx, depthTest: false, transparent: true, sizeAttenuation: false }));
   const f = sierra ? (MOVIL ? 0.75 : 0.85) : 1;
   s.scale.set(0.16 * cv.width / 256 * f, 0.04 * f, 1);
-  s.userData = { lat, lon, tipo, ancho: ancho / cv.width };  // fracción del sprite ocupada por el texto
+  s.userData = { nombre: texto, lat, lon, tipo, ancho: ancho / cv.width };  // fracción del sprite ocupada por el texto
   s.position.set(xDe(lon), 0.3, zDe(lat));
   if (sierra) s.center.set(0.5, 0.15);  // la sierra, encima de su cumbre (los pueblos, centrados en el punto)
   s.renderOrder = sierra ? 9 : 10;
@@ -613,12 +614,13 @@ function etiqueta(texto, lat, lon, tipo) {
 // taparía en pantalla a un pueblo (o a otra sierra más importante) se oculta.
 const _v = new Vector3(), _cajas = [];
 function visibilidadEtiquetas() {
-  const ref = aPie ? camara.position : controles.target;
-  const cerca = aPie ? 60 : (camara.position.distanceTo(controles.target) < DIST_SIERRA2 ? DIST_SIERRA2 : 0);
+  const ref = controles.target;
+  const cerca = camara.position.distanceTo(controles.target) < DIST_SIERRA2 ? DIST_SIERRA2 : 0;
   const P = camara.projectionMatrix.elements, sx = P[0], sy = P[5];
   const prio = o => o.userData.tipo === 'sierra2' ? 2 : o.userData.tipo ? 1 : 0;
   const lista = escena.children.filter(o => o.isSprite && o.userData.lat).sort((a, b) => prio(a) - prio(b));
   _cajas.length = 0;
+  if (aPie) { lista.forEach(o => { o.visible = false; }); return; }   // a pie se dibujan como carteles
   for (const o of lista) {
     const t = o.userData.tipo;
     if (t === 'sierra2' && (o.position.x - ref.x) ** 2 + (o.position.z - ref.z) ** 2 > cerca * cerca) { o.visible = false; continue; }
@@ -637,9 +639,38 @@ function dibujarLugares(t) {
   const w = innerWidth, h = innerHeight;
   const cajas = _cajas.map(c => [(c[0] + 1) / 2 * w, (c[1] + 1) / 2 * w, (1 - c[3]) / 2 * h, (1 - c[2]) / 2 * h]);
   if (conTemp()) cajas.push(...temp.cajas);
-  lugares.dibujar({ cam: camara, foco: controles.target, dist: camara.position.distanceTo(controles.target), aPie, w, h,
+  lugares.dibujar({ cam: camara, foco: controles.target, dist: camara.position.distanceTo(controles.target), w, h,
     pr: renderer.getPixelRatio(), cajas, ahora: t,
     arriba: raiz.querySelector('.r3-bar').offsetHeight, abajo: raiz.querySelector('.r3-pie').offsetHeight });
+}
+
+// A pie: pueblos, sierras, parajes y datos de las estaciones como carteles clavados
+// al suelo, que menguan con la distancia (carteles3d.js)
+const KM_PIE = { dato: 25, pueblo: 70, sierra: 90, sierra2: 60 };
+function dibujarCarteles(t) {
+  const p = camara.position, lim = escena.fog.far * 0.8, items = [];   // con lluvia fuerte no se ve lejos
+  const d2 = o => (o.x - p.x) ** 2 + (o.z - p.z) ** 2;
+  const con = (conTemp() ? temp.actual : modo === 'viento' && viento.actual) || null;
+  if (con) {
+    con.est.filter(e => d2(e) < KM_PIE.dato ** 2).sort((a, b) => (b.id === estElegida) - (a.id === estElegida) || d2(a) - d2(b)).slice(0, MOVIL ? 8 : 16).forEach(e => {
+      const c = conTemp() ? null : colorKmh(e.kmh);
+      items.push({ id: 'e' + e.id, est: e, tipo: 'dato', x: e.x, z: e.z, y: sueloSuaveEn(e.x, e.z), max: Math.min(lim, KM_PIE.dato),
+        texto: c ? (e.kmh < 1 ? 'calma' : Math.round(e.kmh) + ' km/h') : e.t.toFixed(1) + '°', fondo: c ? c.fondo : temp.colorDe(e), tinta: c ? c.tinta : temp.tintaDe(e) });
+    });
+  }
+  escena.children.filter(o => o.isSprite && o.userData.lat).sort((a, b) => !!a.userData.tipo - !!b.userData.tipo || d2(a.position) - d2(b.position)).forEach(o => {
+    const u = o.userData, q = o.position;
+    items.push({ id: 'n' + u.nombre, texto: u.nombre, tipo: u.tipo ? 'sierra' : 'pueblo', fijo: !u.tipo, x: q.x, z: q.z,
+      y: u.tipo ? q.y : sueloSuaveEn(q.x, q.z), max: Math.min(lim, KM_PIE[u.tipo || 'pueblo']) });
+  });
+  lugares.alrededor(p, t).forEach(o => items.push({ id: o.n + o.x, texto: o.n, tipo: o.niv === 3 ? 3 : o.niv === 1 ? 'pueblo' : 2, x: o.x, y: o.y, z: o.z, max: lim }));
+  carteles.dibujar({ items, cam: camara, w: innerWidth, h: innerHeight, pr: renderer.getPixelRatio(), elegida: estElegida, ahora: t,
+    arriba: raiz.querySelector('.r3-bar').offsetHeight, abajo: raiz.querySelector('.r3-pie').offsetHeight });
+}
+// Color de una velocidad con la misma escala de la leyenda, y tinta que se lea encima
+function colorKmh(v) {
+  let i = 0; while (i < ESCALA_VIENTO.length - 1 && v >= ESCALA_VIENTO[i + 1][0]) i++;
+  return { fondo: ESCALA_VIENTO[i][1], tinta: i >= ESCALA_VIENTO.length - 2 ? '#fff' : '#0b1220' };
 }
 
 function ajustar() {
@@ -1210,11 +1241,12 @@ function bucle(t) {
   }
   if (conTemp()) {
     temp.actualizar(sueloSuaveEn);
-    temp.dibujarEtiquetas(camara, innerWidth, innerHeight, renderer.getPixelRatio(), aPie ? 25 : 1e4, estElegida,
+    if (aPie) temp.borrarEtiquetas();
+    else temp.dibujarEtiquetas(camara, innerWidth, innerHeight, renderer.getPixelRatio(), 1e4, estElegida,
       raiz.querySelector('.r3-bar').offsetHeight + 4, raiz.querySelector('.r3-pie').offsetHeight + 6);
     }
   visibilidadEtiquetas();
-  dibujarLugares(t);
+  if (aPie) dibujarCarteles(t); else dibujarLugares(t);
   renderer.render(escena, camara);
 }
 

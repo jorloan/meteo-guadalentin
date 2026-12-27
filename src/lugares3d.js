@@ -35,10 +35,10 @@ export function crearLugares({ lienzo, xDe, zDe, yDe, base, yaPuestos, movil }) 
   const fuente = e => (e.cursiva ? 'italic ' : '') + e.peso + ' ' + e.px + 'px system-ui, sans-serif';
 
   // Candidatos según la posición de la cámara; se rehace como mucho 4 veces por segundo
-  function elegir(cam, foco, dist, aPie) {
+  function elegir(c, dist, aPie) {
     const lim = niv => (aPie ? A_PIE[niv] : dist < DIST[niv] ? Math.min(DIST[niv], dist * 2.2) : 0);
     archivos.forEach(a => { if (!a.pedido && (lim(a.nivel) > 0 || (a.nivel === 2 && lim(1) > 0))) pedir(a); });
-    const c = aPie ? cam.position : foco, r = [0, lim(1), lim(2), lim(3)];
+    const r = [0, lim(1), lim(2), lim(3)];
     cand = [];
     for (const a of archivos) for (const o of a.lista) {
       const l = r[o.niv];
@@ -60,15 +60,27 @@ export function crearLugares({ lienzo, xDe, zDe, yDe, base, yaPuestos, movil }) 
     return false;
   }
 
+  function refrescar(c, dist, aPie, ahora) {
+    const clave = [aPie, dist.toFixed(1), c.x.toFixed(1), c.z.toFixed(1)].join();
+    if (clave === claveCand || ahora - tCand < 250) return;
+    elegir(c, dist, aPie); claveCand = clave; tCand = ahora;
+  }
+
   return {
+    // Modo a pie: los nombres de alrededor, primero los más cercanos (los dibuja carteles3d.js)
+    alrededor(pos, ahora) {
+      refrescar(pos, 0, true, ahora);
+      const l = cand.slice(0, 160);
+      l.forEach(o => { if (o.y === null) o.y = yDe(o.x, o.z) + 0.05; });
+      return l;
+    },
     /* cajas: rectángulos ya ocupados [x0, x1, y0, y1] en px; arriba/abajo: alto de las barras */
-    dibujar({ cam, foco, dist, aPie, w, h, pr, cajas, arriba, abajo, ahora }) {
+    dibujar({ cam, foco, dist, w, h, pr, cajas, arriba, abajo, ahora }) {
       const W = Math.round(w * pr), H = Math.round(h * pr);
       if (lienzo.width !== W || lienzo.height !== H) { lienzo.width = W; lienzo.height = H; }
       cx.setTransform(pr, 0, 0, pr, 0, 0);
       cx.clearRect(0, 0, w, h);
-      const p = aPie ? cam.position : foco, clave = [aPie, dist.toFixed(1), p.x.toFixed(1), p.z.toFixed(1)].join();
-      if (clave !== claveCand && ahora - tCand > 250) { elegir(cam, foco, dist, aPie); claveCand = clave; tCand = ahora; }
+      refrescar(foco, dist, false, ahora);
       if (!cand.length) return;
       const ocup = cajas.slice();
       cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.lineJoin = 'round';
