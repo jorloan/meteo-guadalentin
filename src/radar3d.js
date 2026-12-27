@@ -336,7 +336,7 @@ function crearDom() {
       Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-viento" style="display:none">Las estelas siguen el viento medido por las estaciones (solo cerca de ellas); las flechas son cada estación,
       tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
-    <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas<span class="r3-mas"> (o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido). Los carteles salen de su sitio en el suelo: más grandes, más cerca; a trazos, detrás de una montaña</span>.</div>
+    <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas<span class="r3-mas"> (o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido). Los carteles salen de su sitio en el suelo: más grandes, más cerca; tenues, detrás de una montaña</span>.</div>
     <div class="r3-ley r3-cred">Nombres: NGBE, CC BY 4.0 ign.es · Foto aérea: Esri</div>
   </div>`;
   document.body.appendChild(raiz);
@@ -664,7 +664,9 @@ function dibujarCarteles(t) {
       y: u.tipo ? q.y : sueloSuaveEn(q.x, q.z), max: Math.min(lim, KM_PIE[u.tipo || 'pueblo']) });
   });
   lugares.alrededor(p, t).forEach(o => items.push({ id: o.n + o.x, texto: o.n, tipo: o.niv === 3 ? 3 : o.niv === 1 ? 'pueblo' : 2, x: o.x, y: o.y, z: o.z, max: lim }));
-  carteles.dibujar({ items, cam: camara, w: innerWidth, h: innerHeight, pr: renderer.getPixelRatio(), elegida: estElegida, ahora: t,
+  // Ni debajo del recuadro de datos ni de los botones de moverse
+  const ocupadas = ['.r3-aqui', '.r3-pad'].map(q => { const r = raiz.querySelector(q).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; });
+  carteles.dibujar({ items, ocupadas, cam: camara, w: innerWidth, h: innerHeight, pr: renderer.getPixelRatio(), elegida: estElegida, ahora: t,
     arriba: raiz.querySelector('.r3-bar').offsetHeight, abajo: raiz.querySelector('.r3-pie').offsetHeight });
 }
 // Color de una velocidad con la misma escala de la leyenda, y tinta que se lea encima

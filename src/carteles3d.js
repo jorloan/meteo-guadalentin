@@ -1,16 +1,18 @@
 /* Carteles del modo «A pie»: nombres y datos clavados al suelo, con sensación de distancia.
 
-   Cada cartel es un poste que sale de su punto exacto del terreno (un anillo marca
-   la base) y lleva arriba el texto y los km que hay hasta él. El tamaño de la letra,
-   el alto del poste y la base menguan con la distancia y lo lejano se apaga un poco.
-   Si dos carteles chocan, el de más lejos sube por su poste en vez de taparse. Un
-   pueblo de referencia que queda detrás de una montaña se ve tenue y con el poste a trazos.
+   Cada cartel va casi pegado a su punto exacto del terreno: un anillo tenue marca el
+   sitio y una línea corta y fina lo une al texto y a los km que hay hasta él (el
+   usuario no quiere postes altos ni marcados). Letra, línea y anillo menguan con la
+   distancia y lo lejano se apaga un poco. Si dos chocan, el de menos prioridad sube
+   un poco y, si no cabe, no se dibuja. Un pueblo de referencia que queda detrás de
+   una montaña se ve tenue y sin línea.
 */
 import { Vector3 } from 'three';
 
-const ALTO_POSTE = 0.45;                 // km de escena (~110 m reales, relieve ×4)
-const POSTE_MIN = 16, POSTE_MAX = 120;   // px
-const NIVELES = 6;                       // cuántas veces puede subir un cartel para no pisar a otro
+const ALTO_POSTE = 0.06;                 // km de escena
+const POSTE_MIN = 5, POSTE_MAX = 20;     // px
+const SUBIDAS = [0, 12];                 // px que puede subir un cartel para no pisar a otro
+const ALTO_VISTA = 0.25;                 // km de escena: un sitio se da por visible si se ve hasta esta altura
 const TIPOS = {
   dato: { f: 0.95, peso: 700 },
   pueblo: { f: 1, peso: 700, color: '#ffffff' },
@@ -22,7 +24,7 @@ const kmTexto = d => (d < 1 ? Math.round(d * 20) * 50 + ' m' : d < 10 ? d.toFixe
 
 export function crearCarteles({ lienzo, yDe, movil }) {
   const cx = lienzo.getContext('2d'), v = new Vector3();
-  const MAX = movil ? 16 : 34;
+  const MAX = movil ? 12 : 22;
   const estado = new Map();              // por cartel: altura extra suavizada y si lo tapa el relieve
   let puestos = [], tPrev = 0;
 
@@ -30,7 +32,7 @@ export function crearCarteles({ lienzo, yDe, movil }) {
 
   // ¿Tapa el relieve la línea entre el ojo y lo alto del poste?
   function tapado(p, o, d) {
-    const n = Math.min(48, 10 + Math.round(d * 2)), yo = o.y + ALTO_POSTE;
+    const n = Math.min(48, 10 + Math.round(d * 2)), yo = o.y + ALTO_VISTA;
     for (let i = 1; i < n; i++) {
       const t = i / n;
       if (yDe(p.x + (o.x - p.x) * t, p.z + (o.z - p.z) * t) > p.y + (yo - p.y) * t + 0.05) return true;
@@ -41,7 +43,7 @@ export function crearCarteles({ lienzo, yDe, movil }) {
   return {
     /* items, por orden de prioridad: { id, texto, x, y, z, tipo, max (km), fondo?, tinta?, est?, fijo? }
        fijo: se enseña aunque lo tape una montaña */
-    dibujar({ items, cam, w, h, pr, arriba, abajo, elegida, ahora }) {
+    dibujar({ items, cam, w, h, pr, arriba, abajo, elegida, ahora, ocupadas = [] }) {
       const W = Math.round(w * pr), H = Math.round(h * pr);
       if (lienzo.width !== W || lienzo.height !== H) { lienzo.width = W; lienzo.height = H; }
       cx.setTransform(pr, 0, 0, pr, 0, 0);
@@ -49,7 +51,7 @@ export function crearCarteles({ lienzo, yDe, movil }) {
       cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.lineJoin = 'round';
       const p = cam.position, foco = h / 2 * cam.projectionMatrix.elements[5];
       const suave = 1 - Math.exp(-Math.min(0.1, (ahora - tPrev) / 1000) * 9); tPrev = ahora;
-      const cajas = [];
+      const cajas = ocupadas.slice();        // [x0, x1, y0, y1] en px
       puestos = [];
       for (const o of items) {
         if (puestos.length >= MAX) break;
@@ -71,8 +73,8 @@ export function crearCarteles({ lienzo, yDe, movil }) {
         cx.font = f2; const an = Math.max(a1, cx.measureText(km).width) + 8, al = px + px2 + (o.fondo ? 9 : 5);
         if (sx - an / 2 < 0 || sx + an / 2 > w) { s.sube = null; continue; }   // no cortar en los bordes
         let caja = null, sube = 0;
-        for (let k = 0; k < NIVELES && !caja; k++) {
-          sube = k * (al * 0.55 + 3);
+        for (let k = 0; k < SUBIDAS.length && !caja; k++) {
+          sube = SUBIDAS[k];
           const y1 = sy - poste - sube, c = [sx - an / 2, sx + an / 2, y1 - al, y1];
           if (c[2] < arriba + 2) break;
           if (c[3] > h - abajo - 2) continue;
@@ -89,19 +91,14 @@ export function crearCarteles({ lienzo, yDe, movil }) {
       for (const q of orden) {
         q.alfa = q.oculto ? 0.5 : Math.max(0.68, 1 - q.d / 130);
         cx.globalAlpha = q.alfa;
-        const color = q.o.fondo || q.e.color, r = Math.max(2.5, Math.min(16, 0.055 * foco / q.d));
-        const g = Math.max(1, Math.min(3.5, 4 / Math.sqrt(q.d + 0.5)));
-        const y2 = Math.min(q.sy, limite);
-        if (q.oculto) cx.setLineDash([4, 4]);
-        cx.beginPath(); cx.moveTo(q.sx, q.y1); cx.lineTo(q.sx, y2);
-        cx.lineWidth = g + 2; cx.strokeStyle = 'rgba(11,18,32,.7)'; cx.stroke();
-        cx.lineWidth = g; cx.strokeStyle = color; cx.stroke();
-        cx.setLineDash([]);
-        if (q.sy < limite && !q.oculto) {        // la base, tumbada en el suelo
-          cx.beginPath(); cx.ellipse(q.sx, q.sy, r, r * 0.38, 0, 0, 7);
-          cx.fillStyle = 'rgba(11,18,32,.55)'; cx.fill();
-          cx.lineWidth = Math.max(1.2, g * 0.8); cx.strokeStyle = color; cx.stroke();
-        }
+        const color = q.o.fondo || q.e.color, r = Math.max(2.5, Math.min(11, 0.04 * foco / q.d));
+        if (q.oculto || q.sy >= limite) continue;
+        cx.strokeStyle = color; cx.lineWidth = 1;
+        cx.globalAlpha = q.alfa * 0.3;           // la línea, apenas insinuada
+        cx.beginPath(); cx.moveTo(q.sx, q.y1); cx.lineTo(q.sx, q.sy); cx.stroke();
+        cx.beginPath(); cx.ellipse(q.sx, q.sy, r, r * 0.38, 0, 0, 7);   // la base, tumbada en el suelo
+        cx.globalAlpha = q.alfa * 0.35; cx.fillStyle = '#0b1220'; cx.fill();
+        cx.globalAlpha = q.alfa * 0.6; cx.stroke();
       }
       for (const q of orden) {
         cx.globalAlpha = q.alfa;
