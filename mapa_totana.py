@@ -4971,7 +4971,7 @@ HTML_BASE = """<!DOCTYPE html>
     <button type="button" class="chip-p" data-v="humidity" title="Humedad (tecla H)"><span class="ci">💧</span> <span class="cl">Humedad</span></button>
     <button type="button" class="chip-p" data-v="wind" title="Viento (tecla V)"><span class="ci">💨</span> <span class="cl">Viento</span></button>
   </div>
-  <button type="button" id="btn-3d-movil" onclick="abrirRadar3D()" title="Ver lluvia, viento y temperatura en 3D" aria-label="Vista 3D"><span class="ci">🧊</span><span class="cl">3D</span></button>
+  <button type="button" id="btn-3d-movil" onclick="abrirRadar3D()" title="Ver lluvia, viento o temperatura en 3D" aria-label="Vista 3D"><span class="ci">🧊</span><span class="cl">3D</span></button>
   <button type="button" id="btn-capas" onclick="abrirCapas()" title="Capas: radar, fuentes de datos y opacidad" aria-label="Capas"><svg class="ci" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/><path d="m2 17.5 10 5 10-5" opacity=".55"/></svg><span class="cl">Capas</span></button>
   <div id="ctrl-precip" style="display:none"></div>
   <div class="sep"></div>

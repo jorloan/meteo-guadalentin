@@ -18,15 +18,14 @@
    cierra cuanto más llueve.
    El suelo es la ortofoto de Esri con el relieve real (tiles Terrarium de
    AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él.
-   Viento (botón «💨 Viento», src/viento3d.js): partículas con estela que
+   Viento (botón «💨 Viento», aparte de la lluvia, src/viento3d.js): partículas con estela que
    siguen el viento medido por las estaciones (dirección y velocidad reales,
-   interpoladas solo cerca de las estaciones), sincronizado con la hora del
-   radar.
+   interpoladas solo cerca de las estaciones).
 
    Temperatura (botón «🌡 Temp», src/temp3d.js): el relieve se pinta con la
    temperatura medida por las estaciones y las partículas del viento pasan a
    blanco: el color es solo temperatura y la rapidez es solo viento. Línea de
-   tiempo de 24 h, para ver la noche, y perfil temperatura/altitud medido.
+   tiempo de 24 o 48 h (la lluvia, además, 3 h).
 
    Fuente legible: src/radar3d.js. Lo que carga la web es /radar3d.js, que
    se genera con esbuild (incluye solo las partes de three.js que se usan):
@@ -39,7 +38,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
-import { crearTemp, prepararTemp, resumirPerfil, sentidoLadera, cssDe, ESCALA_TEMP, ESCALA_DIF, R_PERFIL } from './temp3d.js';
+import { crearTemp, prepararTemp, sentidoLadera, cssDe, ESCALA_TEMP, ESCALA_DIF } from './temp3d.js';
 
 /* ── Zona y escalas ─────────────────────────────────────────────── */
 // Misma ventana que archiva mapa_totana.py (RADAR_LAT/LON_MIN/MAX).
@@ -52,8 +51,10 @@ const BASE_NUBE = 7.5;                           // altura media de la base de l
 const ALTO_MAX = 16;                             // espesor extra para ~60 dBZ
 const DBZ_MIN = 5;                               // por debajo: no se dibuja
 const DBZ_GOTAS = 15;                            // desde aquí caen gotas
-const VENTANA_TEMP_H = 24;                       // ídem con temperatura (para ver la noche entera)
-const VENTANA_H = 3;                             // horas de animación
+// Máquina del tiempo: horas que se pueden elegir y, en el radar (un frame cada 10 min),
+// cada cuántos minutos se toma uno para que 48 h no sean 288 frames
+const VENTANAS_LLUVIA = [3, 24, 48], VENTANAS_EST = [24, 48];
+const PASO_RADAR_MIN = { 3: 10, 24: 20, 48: 30 };
 
 const MOVIL = matchMedia('(max-width: 768px)').matches || /Mobi|Android/i.test(navigator.userAgent);
 const PASO = MOVIL ? 2 : 1;                      // píxeles de radar por vértice de la nube
@@ -229,6 +230,8 @@ function crearDom() {
     #r3d .r3-pie{position:absolute;left:0;right:0;bottom:0;padding:8px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));
       background:linear-gradient(#0b122000,#0b1220ee);display:flex;flex-direction:column;gap:6px}
     #r3d .r3-tl{display:flex;align-items:center;gap:8px}
+    #r3d .r3-vent button{min-height:34px;padding:4px 9px;font-size:.8rem}
+    #r3d .r3-tl input{min-width:0}
     #r3d input[type=range]{flex:1;accent-color:#3b82f6}
     #r3d .r3-hora{font-variant-numeric:tabular-nums;font-weight:700;min-width:5.5em;text-align:right}
     #r3d .r3-ley{font-size:.72rem;color:#9fb0c3;line-height:1.35}
@@ -251,15 +254,10 @@ function crearDom() {
     #r3d .r3-vesc span{padding:0 5px;color:#0b1220}
     #r3d canvas.r3-num{position:absolute;inset:0;pointer-events:none}
     #r3d .r3-temp{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.72rem;color:#cbd5e1}
-    #r3d .r3-temp.off,#r3d .r3-perfil.off{display:none}
+    #r3d .r3-temp.off{display:none}
     #r3d .r3-temp button{min-height:30px;padding:4px 9px;font-size:.78rem}
     #r3d .r3-tesc{display:inline-flex;border-radius:4px;overflow:hidden;font-size:.66rem;font-weight:700}
     #r3d .r3-tesc span{padding:1px 6px}
-    #r3d .r3-perfil{position:absolute;left:10px;top:calc(56px + env(safe-area-inset-top));width:min(290px,72vw);
-      background:#0b1220e6;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:8px 10px;font-size:.78rem;line-height:1.35}
-    #r3d .r3-perfil svg{display:block;width:100%;height:auto}
-    #r3d .r3-perfil b{font-size:.85rem}
-    #r3d.a-pie .r3-perfil{display:none}
     #r3d .r3-msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0b1220dd;padding:10px 14px;
       border-radius:10px;font-size:.9rem;pointer-events:none}
     #r3d .r3-pad{position:absolute;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
@@ -270,23 +268,22 @@ function crearDom() {
       background:#0b1220cc;padding:6px 10px;border-radius:8px;font-size:.8rem;line-height:1.4}
     #r3d.a-pie .r3-aqui{display:block}
     @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem}
-      #r3d .r3-aqui{bottom:calc(240px + env(safe-area-inset-bottom));right:12px;left:auto}
-      #r3d.con-temp .r3-pad{bottom:calc(175px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(295px + env(safe-area-inset-bottom));left:12px}}
+      #r3d .r3-tl{flex-wrap:wrap} #r3d .r3-tl input{order:5;flex:1 0 100%} #r3d .r3-hora{margin-left:auto}
+      #r3d .r3-pad{bottom:calc(155px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(275px + env(safe-area-inset-bottom));right:12px;left:auto}
+      #r3d.con-temp .r3-pad{bottom:calc(205px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(325px + env(safe-area-inset-bottom));left:12px}}
   </style>
   <canvas class="r3-num"></canvas>
   <div class="r3-bar">
-    <span class="r3-t">🌧 Radar y viento 3D</span>
+    <span class="r3-t">🌧 Radar de lluvia 3D</span>
     <span class="r3-modo" role="group" aria-label="Qué ver">
       <button type="button" data-modo="lluvia" title="Solo el radar de lluvia (no descarga el viento)">🌧<span class="r3-txt"> Lluvia</span></button>
       <button type="button" data-modo="viento" title="Solo el viento de las estaciones (no descarga el radar)">💨<span class="r3-txt"> Viento</span></button>
-      <button type="button" data-modo="ambos" title="Lluvia y viento a la vez">🌧💨<span class="r3-txt"> Ambos</span></button>
       <button type="button" data-modo="temp" title="Temperatura del aire y viento (partículas blancas)">🌡<span class="r3-txt"> Temp</span></button>
     </span>
     <button type="button" data-a="pie" title="Bajar al suelo y moverse bajo la lluvia">🚶 Bajo la lluvia</button>
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
     <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
-  <div class="r3-perfil off"></div>
   <div class="r3-msg">⏳ Cargando radar…</div>
   <div class="r3-aqui"></div>
   <div class="r3-est" hidden><button type="button" data-a="cerrar-est" title="Cerrar">✕</button><div class="r3-est-txt"></div></div>
@@ -301,6 +298,7 @@ function crearDom() {
   <div class="r3-pie">
     <div class="r3-tl">
       <button type="button" data-a="play" title="Animar">▶</button>
+      <span class="r3-modo r3-vent" role="group" aria-label="Cuántas horas atrás"></span>
       <input type="range" min="0" max="0" value="0" step="1" aria-label="Momento del radar">
       <span class="r3-hora">--:--</span>
     </div>
@@ -312,15 +310,15 @@ function crearDom() {
         <button type="button" data-estilo="grados" title="Temperatura del aire en °C">°C</button>
         <button type="button" data-estilo="masas" title="Aire más frío o más cálido que la media de su zona">Frío / cálido</button>
       </span>
-      <button type="button" data-a="perfil" title="Temperatura de cada estación según su altitud">📈 Perfil</button>
       <span class="r3-tesc"></span><span class="r3-ttxt"></span>
     </div>
     <div class="r3-ley r3-ley-temp" style="display:none">Color: solo temperatura. Partículas blancas: solo viento, más rápidas cuanto más sopla; un punto quieto es aire en calma.
       <span class="r3-mas">Los números son medidas; el color entre ellos es una estimación, y sin estaciones cerca no se pinta. Relieve exagerado ×${EXAG_RELIEVE}.</span></div>
     <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
-      Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Las estelas siguen el viento medido
-      por las estaciones (solo cerca de ellas); las flechas son cada estación, tócalas para ver sus datos. Relieve exagerado ×${EXAG_RELIEVE}.
+      Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Relieve exagerado ×${EXAG_RELIEVE}.
       Arrastra para girar, rueda o pellizco para acercar</span>.</div>
+    <div class="r3-ley r3-ley-viento" style="display:none">Las estelas siguen el viento medido por las estaciones (solo cerca de ellas); las flechas son cada estación,
+      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para girar, rueda o pellizco para acercar</span>.</div>
     <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas
       <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
   </div>`;
@@ -337,9 +335,9 @@ function crearDom() {
     else if (a === 'play') alternarPlay();
     else if (a === 'pie') alternarPie();
     else if (e.target.closest('[data-modo]')) aplicarModo(e.target.closest('[data-modo]').dataset.modo);
+    else if (e.target.closest('[data-h]')) aplicarVentana(+e.target.closest('[data-h]').dataset.h);
     else if (e.target.closest('[data-estilo]')) aplicarEstilo(e.target.closest('[data-estilo]').dataset.estilo);
-    else if (a === 'perfil') { verPerfil = !verPerfil; claveVista = ''; pintarPerfil(); }
-    else if (a === 'cerrar-est') { estElegida = null; claveVista = ''; pintarEstacion(); }
+    else if (a === 'cerrar-est') { estElegida = null; pintarEstacion(); }
   });
   const vesc = raiz.querySelector('.r3-vesc');
   ESCALA_VIENTO.forEach(([v, c], i) => {
@@ -624,7 +622,8 @@ function vistaInicial() {
 /* ── Modo a pie ─────────────────────────────────────────────────── */
 const textoPie = () => (aPie ? '🛰 Vista aérea' : conLluvia() ? '🚶 Bajo la lluvia' : '🚶 A pie');
 function ponerLeyendas() {
-  raiz.querySelector('.r3-ley-alto').style.display = aPie || conTemp() ? 'none' : '';
+  raiz.querySelector('.r3-ley-alto').style.display = !aPie && conLluvia() ? '' : 'none';
+  raiz.querySelector('.r3-ley-viento').style.display = !aPie && modo === 'viento' ? '' : 'none';
   raiz.querySelector('.r3-ley-temp').style.display = !aPie && conTemp() ? '' : 'none';
   raiz.querySelector('.r3-ley-pie').style.display = aPie ? '' : 'none';
 }
@@ -757,7 +756,7 @@ async function cargarSuelo() {
   suelo = new Mesh(geo, mat);
   suelo.userData.relieve = !!relieve;
   escena.add(suelo);
-  temp.ponerSuelo(suelo); claveVista = '';
+  temp.ponerSuelo(suelo);
   if (conTemp() && !relieve) msg('No se pudo cargar el relieve: sin altitudes no se puede pintar la temperatura');
   for (let k = 0; k < NG; k++) NODO_SUELO[k] = sueloEn(NODO_X[k], NODO_Z[k]);
   escena.children.forEach(o => { if (o.isSprite && o.userData.lat) o.position.y = alturaEn(o.userData.lat, o.userData.lon) + 0.3; });
@@ -821,9 +820,11 @@ async function datosFrame(fr) {
 }
 
 function ponerHora(epoch) {
-  const f = new Date(epoch * 1000);
-  raiz.querySelector('.r3-hora').textContent = f.toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' })
-    + (Date.now() / 1000 - epoch > 86400 ? ' (' + f.toLocaleDateString('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short' }) + ')' : '');
+  const f = new Date(epoch * 1000), tz = 'Europe/Madrid';
+  const hora = f.toLocaleTimeString('es-ES', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+  const dia = x => x.toLocaleDateString('es-ES', { timeZone: tz, weekday: 'short', day: 'numeric' });
+  // En ventanas largas la hora sola es ambigua: se añade el día
+  raiz.querySelector('.r3-hora').textContent = ventana() > 3 || dia(f) !== dia(new Date()) ? dia(f) + ' · ' + hora : hora;
 }
 async function pintarFrame(i) {
   const fr = frames[i];
@@ -852,11 +853,10 @@ async function pintarFrame(i) {
   nube.geometry.computeVertexNormals();
   nube.visible = true;
   repartirGotas(campo, nieve);
-  pintarInfoViento(fr.epoch);
   ponerHora(fr.epoch);
-  // Sin lluvia el aviso se quita solo, para que se vea el viento
+  // Sin lluvia el aviso se quita solo
   const aviso = 'Sin lluvia en la zona en este momento';
-  msg(hayLluvia ? '' : aviso);
+  msg(hayLluvia || reproduciendo ? '' : aviso);   // animando no se repite en cada frame
   if (!hayLluvia) setTimeout(() => { if (raiz.querySelector('.r3-msg').textContent === aviso) msg(''); }, 2500);
 }
 
@@ -902,11 +902,11 @@ function pararPlay() { reproduciendo = false; clearTimeout(temporizador); raiz.q
 function alternarPlay() {
   if (reproduciendo) { pararPlay(); return; }
   reproduciendo = true; raiz.querySelector('[data-a=play]').textContent = '⏸';
-  frames.forEach(f => { if (f.tiles) datosFrame(f); }); // precarga
   const paso = () => {
     if (!reproduciendo) return;
     irAFrame(idxFrame >= frames.length - 1 ? 0 : idxFrame + 1);
-    temporizador = setTimeout(paso, idxFrame === frames.length - 1 ? 1800 : conTemp() ? 450 : 800);
+    for (let k = 1; k <= 5; k++) { const f = frames[(idxFrame + k) % frames.length]; if (f && f.tiles) datosFrame(f); } // precarga de los siguientes
+    temporizador = setTimeout(paso, idxFrame === frames.length - 1 ? 1800 : ventana() > 3 ? 450 : 800);
   };
   paso();
 }
@@ -917,9 +917,7 @@ async function cargarFrames() {
   try {
     const r = await fetch(BASE_DATOS + 'radar_tiles/manifest.json?v=' + Date.now());
     const todos = await r.json();
-    const lim = Date.now() / 1000 - VENTANA_H * 3600;
-    lista = (todos || []).filter(f => f.epoch >= lim && f.tiles && f.tiles.length && f.z === Z_RADAR);
-    if (!lista.length && todos && todos.length) lista = todos.slice(-1);
+    lista = (todos || []).filter(f => f.tiles && f.tiles.length && f.z === Z_RADAR);
   } catch (e) { lista = []; }
   framesRadar = lista; cargandoRadar = false;
   if (conLluvia() && abierta) ponerLinea();
@@ -928,25 +926,50 @@ async function cargarFrames() {
 /* ── Viento de las estaciones ───────────────────────────────────── */
 // En la web se usa el historyData de la propia página (instantáneas de las
 // estaciones). Si solo tiene la última (la semilla) o no existe (página de
-// prueba), se trae history_24h.json para poder seguir al radar en el tiempo.
-let datosViento = [];
+// prueba), se trae history_24h.json. Las 48 h salen de history_2d.json (una
+// instantánea cada ~30 min), que solo se descarga al elegir esa ventana.
+let datosViento = [], hist24 = [], hist48 = null, pidiendo48 = false;
+const limpiar = h => (typeof window.sinDesactivadas === 'function' ? window.sinDesactivadas(h) : h);
 async function cargarViento() {
   vientoPedido = true;
+  if (ventEst > 24) cargar48();
   const global = typeof window !== 'undefined' && Array.isArray(window.historyData) ? window.historyData : null;
   if (global && global.length) usarViento(global);
   if (global && global.length > 3) return;
   try {
     const r = await fetch(BASE_DATOS + 'history_24h.json?v=' + Date.now());
-    let h = await r.json();
-    if (typeof window.sinDesactivadas === 'function') h = window.sinDesactivadas(h);
+    const h = limpiar(await r.json());
     if (Array.isArray(h) && h.length) usarViento(h);
   } catch (e) {
     if (!datosViento.length) raiz.querySelector('.r3-vtxt').textContent = '💨 No se pudo cargar el viento de las estaciones';
   }
 }
+async function cargar48() {
+  if (pidiendo48) return;
+  pidiendo48 = true;
+  msg('⏳ Cargando 48 horas…');
+  let ok = false;
+  try {
+    const r = await fetch(BASE_DATOS + 'history_2d.json?v=' + Date.now());
+    const h = limpiar(await r.json());
+    if (Array.isArray(h) && h.length) { hist48 = h; ok = true; }
+  } catch (e) { /* se avisa abajo */ }
+  pidiendo48 = false;
+  if (!abierta) return;
+  if (!ok) ventEst = 24;
+  if (conViento()) { pintarVentanas(); usarViento(); }
+  const aviso = 'No se pudieron cargar las 48 horas: se muestran 24';
+  if (!ok && conViento()) { msg(aviso); setTimeout(() => { if (raiz.querySelector('.r3-msg').textContent === aviso) msg(''); }, 3000); }
+}
 function usarViento(historia) {
-  datosViento = prepararDatos(historia, xDe, zDe);
-  temp.ponerDatos(prepararTemp(historia, xDe, zDe), frames[idxFrame]?.epoch);
+  if (historia) hist24 = historia;
+  let h = hist24;
+  if (ventEst > 24 && hist48) { // lo anterior a las 24 h sale del archivo de 48 h
+    const ini = hist24.length > 3 ? Date.parse(hist24[0].timestamp) : Infinity;
+    h = hist48.filter(s => Date.parse(s.timestamp) < ini).concat(ini === Infinity ? [] : hist24);
+  }
+  datosViento = prepararDatos(h, xDe, zDe);
+  temp.ponerDatos(prepararTemp(h, xDe, zDe), frames[idxFrame]?.epoch);
   viento.ponerDatos(datosViento, frames[idxFrame]?.epoch);
   if (!conLluvia()) ponerLinea();
   pintarInfoViento(frames[idxFrame]?.epoch);
@@ -962,9 +985,8 @@ function pintarInfoViento(epoch) {
   const sx = con.reduce((a, e) => a + e.dx, 0), sz = con.reduce((a, e) => a + e.dz, 0);
   const dom = Math.hypot(sx, sz) > 0.5 * con.length ? ' · predomina del ' + rumbo(Math.atan2(-sx, sz) * 180 / Math.PI) : '';
   const hora = new Date(s.epoch * 1000).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' });
-  const desfase = epoch && Math.abs(s.epoch - epoch) > 1800 ? ' (la más cercana a la hora del radar)' : '';
   pintarEstacion();
-  raiz.querySelector('.r3-vtxt').textContent = '💨 Viento medido a las ' + hora + desfase + ' en ' + s.est.length
+  raiz.querySelector('.r3-vtxt').textContent = '💨 Viento medido a las ' + hora + ' en ' + s.est.length
     + ' estaciones: media ' + Math.round(media) + ' km/h' + dom + '.';
 }
 let estElegida = null;
@@ -993,11 +1015,10 @@ function pintarEstacion() {
 }
 const altM = (x, z) => sueloSuaveEn(x, z) / EXAG_RELIEVE * 1000;   // altitud real, sin exagerar
 /* ── Temperatura ────────────────────────────────────────────────── */
-let verPerfil = !MOVIL, claveVista = '';
 const textoDif = d => (Math.abs(d) < 0.5 ? 'como la media de la zona' : Math.abs(d).toFixed(1) + ' °C más ' + (d < 0 ? 'frío' : 'cálido') + ' que la zona');
 const estiloGuardado = () => { try { return localStorage.getItem('meteo_3d_temp') === 'masas' ? 'masas' : 'grados'; } catch (e) { return 'grados'; } };
 function aplicarEstilo(e) {
-  temp.estilo = e; claveVista = '';
+  temp.estilo = e;
   try { localStorage.setItem('meteo_3d_temp', e); } catch (err) { /* sin almacenamiento */ }
   raiz.querySelectorAll('[data-estilo]').forEach(b => b.classList.toggle('on', b.dataset.estilo === e));
   const cont = raiz.querySelector('.r3-tesc'); cont.textContent = '';
@@ -1010,7 +1031,7 @@ function aplicarEstilo(e) {
 }
 function pintarInfoTemp(epoch) {
   if (!conTemp()) return;
-  temp.irA(epoch); claveVista = '';
+  temp.irA(epoch);
   const s = viento.actual;
   const calma = s ? s.est.filter(e => e.kmh < 1).length : 0;
   raiz.querySelector('.r3-ttxt').textContent = temp.actual ? temp.actual.est.length + ' estaciones'
@@ -1034,57 +1055,40 @@ function pintarEstacionTemp(caja) {
   if (e.hora) l('Medido a las ' + e.hora);
   caja.hidden = false;
 }
-// Perfil: temperatura medida de cada estación frente a su altitud, alrededor de lo
-// que se mira. Es la comprobación directa: no usa nada interpolado.
-function pintarPerfil() {
-  const caja = raiz.querySelector('.r3-perfil'), ver = conTemp() && verPerfil && !(MOVIL && estElegida);  // en el móvil no caben a la vez el perfil y la ficha
-  caja.classList.toggle('off', !ver);
-  caja.style.top = raiz.querySelector('.r3-bar').offsetHeight + 4 + 'px';   // en el móvil la barra ocupa dos filas
-  raiz.querySelector('[data-a=perfil]').classList.toggle('on', verPerfil);
-  if (!ver || !relieve || !temp.actual) { caja.classList.add('off'); return; }
-  const c = controles.target, clave = [temp.actual.epoch, temp.estilo, Math.round(c.x / 2), Math.round(c.z / 2)].join();
-  if (clave === claveVista) return;
-  claveVista = clave;
-  const l = temp.cercanas(c.x, c.z, R_PERFIL), r = resumirPerfil(l);
-  let tit, txt = '';
-  const g = v => v.toFixed(1) + ' °C';
-  if (!r) tit = 'Sin estaciones o desnivel suficientes aquí';
-  else {
-    tit = r.dif >= 1 ? '🔵 Aire frío abajo: inversión' : r.dif <= -1 ? '🔴 Más cálido abajo que arriba' : '⚪ Sin diferencia clara';
-    txt = 'Abajo (~' + Math.round(r.altBaja) + ' m) ' + g(r.tBaja) + ' · arriba (~' + Math.round(r.altAlta) + ' m) ' + g(r.tAlta);
-  }
-  // Brisas de ladera: hacia dónde va el viento medido respecto a la pendiente
-  const lad = (viento.actual ? viento.actual.est : []).filter(e => (e.x - c.x) ** 2 + (e.z - c.z) ** 2 <= R_PERFIL * R_PERFIL)
-    .map(e => sentidoLadera(e, altM)).filter(s => s !== null);
-  const sube = lad.filter(s => s > 0).length, baja = lad.filter(s => s < 0).length;
-  const txtLad = lad.length < 5 ? 'Laderas: casi sin viento medido' : `Laderas: el viento sube en ${sube} y baja en ${baja} de ${lad.length} estaciones`;
-  let svg = '';
-  if (l.length > 2) {
-    const W = 270, H = 130, x0 = 34, y0 = H - 18, T = l.map(e => e.t), A = l.map(e => e.alt);
-    const t0 = Math.floor(Math.min(...T)), t1 = Math.max(t0 + 2, Math.ceil(Math.max(...T))), a1 = Math.max(200, Math.ceil(Math.max(...A) / 100) * 100);
-    const X = t => x0 + (t - t0) / (t1 - t0) * (W - x0 - 8), Y = a => y0 - a / a1 * (y0 - 8);
-    [0, a1 / 2, a1].forEach(a => { svg += `<line x1="${x0}" x2="${W}" y1="${Y(a)}" y2="${Y(a)}" stroke="#ffffff22"/><text x="${x0 - 4}" y="${Y(a) + 3}" text-anchor="end">${Math.round(a)} m</text>`; });
-    [t0, (t0 + t1) / 2, t1].forEach((t, i) => { svg += `<text x="${X(t)}" y="${H - 4}" text-anchor="${['start', 'middle', 'end'][i]}">${t}°</text>`; });
-    l.forEach(e => { svg += `<circle cx="${X(e.t).toFixed(1)}" cy="${Y(e.alt).toFixed(1)}" r="3.2" fill="${temp.colorDe(e)}" stroke="#e6edf3" stroke-width=".6"/>`; });
-    if (r) svg += `<line x1="${X(r.tBaja)}" y1="${Y(r.altBaja)}" x2="${X(r.tAlta)}" y2="${Y(r.altAlta)}" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/>`;
-    svg = `<svg viewBox="0 0 ${W} ${H}" font-size="9" fill="#9fb0c3" role="img" aria-label="Temperatura según la altitud">${svg}</svg>`;
-  }
-  caja.innerHTML = `<b>${tit}</b><div>${txt}</div><div>💨 ${txtLad}</div>${svg}<div style="color:#9fb0c3">${l.length} estaciones a menos de ${R_PERFIL} km del centro de la vista, solo medidas</div>`;
-}
-
-/* ── Qué se ve: solo lluvia, solo viento o ambos ─────────────────── */
+/* ── Qué se ve: lluvia, viento o temperatura ─────────────────────── */
 // Solo se descarga lo que se ve: sin lluvia no se piden los tiles del radar y
 // sin viento no se pide history_24h.json. La elección se recuerda.
-let modo = (() => { try { return localStorage.getItem('meteo_3d_modo') || 'ambos'; } catch (e) { return 'ambos'; } })();
-if (!['lluvia', 'viento', 'ambos', 'temp'].includes(modo)) modo = 'ambos';
+let modo = (() => { try { return localStorage.getItem('meteo_3d_modo'); } catch (e) { return null; } })();
+if (!['lluvia', 'viento', 'temp'].includes(modo)) modo = 'lluvia';
 const conTemp = () => modo === 'temp';
-const conLluvia = () => modo === 'lluvia' || modo === 'ambos', conViento = () => modo !== 'lluvia';
+const conLluvia = () => modo === 'lluvia', conViento = () => modo !== 'lluvia';
+// Ventana de la máquina del tiempo (h): una para el radar y otra para las estaciones
+const ventanaGuardada = (k, l) => { let v = 0; try { v = +localStorage.getItem(k); } catch (e) { /* sin almacenamiento */ } return l.includes(v) ? v : l[0]; };
+let ventLluvia = ventanaGuardada('meteo_3d_h_lluvia', VENTANAS_LLUVIA), ventEst = ventanaGuardada('meteo_3d_h_est', VENTANAS_EST);
+const ventana = () => (conLluvia() ? ventLluvia : ventEst);
+function pintarVentanas() {
+  const cont = raiz.querySelector('.r3-vent'); cont.textContent = '';
+  (conLluvia() ? VENTANAS_LLUVIA : VENTANAS_EST).forEach(h => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.h = h; b.textContent = h + ' h'; b.title = 'Últimas ' + h + ' horas';
+    b.classList.toggle('on', h === ventana()); cont.appendChild(b);
+  });
+}
+function aplicarVentana(h) {
+  pararPlay();
+  if (conLluvia()) ventLluvia = h; else ventEst = h;
+  try { localStorage.setItem(conLluvia() ? 'meteo_3d_h_lluvia' : 'meteo_3d_h_est', h); } catch (e) { /* sin almacenamiento */ }
+  pintarVentanas();
+  if (conViento() && h > 24 && !hist48) cargar48();
+  else if (conViento()) usarViento();
+  else ponerLinea();
+}
 let framesRadar = null, cargandoRadar = false, vientoPedido = false;
 function aplicarModo(m) {
   modo = m;
   try { localStorage.setItem('meteo_3d_modo', m); } catch (e) { /* sin almacenamiento */ }
   raiz.querySelectorAll('[data-modo]').forEach(b => b.classList.toggle('on', b.dataset.modo === m));
-  raiz.querySelector('.r3-t').textContent = m === 'lluvia' ? '🌧 Radar de lluvia 3D' : m === 'viento' ? '💨 Viento 3D' : m === 'temp' ? '🌡 Temperatura y viento 3D' : '🌧 Radar y viento 3D';
+  raiz.querySelector('.r3-t').textContent = m === 'lluvia' ? '🌧 Radar de lluvia 3D' : m === 'viento' ? '💨 Viento 3D' : '🌡 Temperatura y viento 3D';
   if (!conLluvia()) { campoActual = null; nube.visible = false; gotas.geometry.setDrawRange(0, 0); }
   viento.visible = conViento();
   raiz.classList.toggle('con-temp', conTemp());
@@ -1094,9 +1098,10 @@ function aplicarModo(m) {
   raiz.querySelector('.r3-temp').classList.toggle('off', !conTemp());
   raiz.querySelector('[data-a=pie]').textContent = textoPie();
   ponerLeyendas();
-  pintarPerfil();
   raiz.querySelector('.r3-viento').classList.toggle('off', !conViento() || conTemp());
   raiz.querySelector('.r3-esc').classList.toggle('off', !conLluvia());
+  pararPlay();
+  pintarVentanas();
   if (conViento() && !vientoPedido) cargarViento();
   if (conLluvia() && !framesRadar && !cargandoRadar) cargarFrames();
   ponerLinea();
@@ -1105,9 +1110,15 @@ function aplicarModo(m) {
 // La línea de tiempo son los frames del radar o, sin lluvia, las instantáneas de las estaciones
 function ponerLinea() {
   const antes = frames[idxFrame]?.epoch;
-  if (conLluvia()) frames = framesRadar || [];
-  else {
-    const lim = Date.now() / 1000 - (conTemp() ? VENTANA_TEMP_H : VENTANA_H) * 3600;
+  const lim = Date.now() / 1000 - ventana() * 3600;
+  if (conLluvia()) {
+    // Un frame cada PASO_RADAR_MIN, contando desde el último hacia atrás
+    const paso = PASO_RADAR_MIN[ventLluvia] * 60 - 60, todos = framesRadar || [];
+    frames = [];
+    for (let k = todos.length - 1; k >= 0 && (todos[k].epoch >= lim || !frames.length); k--) {
+      if (!frames.length || frames[0].epoch - todos[k].epoch >= paso) frames.unshift(todos[k]);
+    }
+  } else {
     frames = datosViento.filter(d => d.epoch >= lim).map(d => ({ epoch: d.epoch, soloViento: true }));
     if (!frames.length && datosViento.length) frames = [{ epoch: datosViento[datosViento.length - 1].epoch, soloViento: true }];
   }
@@ -1140,8 +1151,7 @@ function bucle(t) {
     temp.actualizar(sueloSuaveEn);
     temp.dibujarEtiquetas(camara, innerWidth, innerHeight, renderer.getPixelRatio(), aPie ? 25 : 1e4, estElegida,
       raiz.querySelector('.r3-bar').offsetHeight + 4, raiz.querySelector('.r3-pie').offsetHeight + 6);
-    pintarPerfil();
-  }
+    }
   visibilidadEtiquetas();
   renderer.render(escena, camara);
 }
@@ -1153,7 +1163,7 @@ export function abrir(opciones) {
   if (!raiz) { crearDom(); crearEscena(); temp.estilo = estiloGuardado(); cargarSuelo(); if (SIN_CERRAR) raiz.querySelector('[data-a=cerrar]').style.display = 'none'; }
   else { raiz.style.display = ''; ajustar(); }
   cacheFrames = new Map();  // datos frescos en cada apertura
-  framesRadar = null; vientoPedido = false; frames = [];
+  framesRadar = null; vientoPedido = false; hist48 = null; frames = [];
   aplicarModo(modo);
   t0 = performance.now(); tPrev = 0;
   anim = requestAnimationFrame(bucle);

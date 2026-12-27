@@ -26,7 +26,6 @@ const KM_POR_100M_M = 4;    // ídem, para decidir hasta dónde se pinta
 const R_LLENO = 3, R_FIN = 9;
 const R_IDW = 40;           // km: estaciones que cuentan
 const L_ZONA = 20;          // km: tamaño de «la zona» con la que se compara
-export const R_PERFIL = 25; // km alrededor de lo que se mira
 
 // Misma escala que col(v,'temp') en mapa_totana.py
 export const ESCALA_TEMP = [[-5, [148, 0, 211]], [0, [0, 0, 200]], [5, [0, 115, 255]], [10, [0, 200, 200]], [15, [50, 205, 50]],
@@ -55,7 +54,6 @@ function tabla(esc, min, max) {
 const linTemp = tabla(ESCALA_TEMP, -5, 40), linDif = tabla(ESCALA_DIF, -6, 6);
 
 const num = v => (v == null || v === '' || !isFinite(+v) ? null : +v);
-export const mediana = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (s[(n - 1) >> 1] + s[n >> 1]) / 2 : NaN; };
 
 /* Instantáneas de historyData → [{epoch, est:[{x,z,t,id,nombre,hora}]}] por tiempo */
 export function prepararTemp(historia, xDe, zDe) {
@@ -73,18 +71,6 @@ export function prepararTemp(historia, xDe, zDe) {
     if (est.length) out.push({ epoch, est });
   });
   return out.sort((a, b) => a.epoch - b.epoch);
-}
-
-/* Resumen del perfil: compara el tercio más bajo de las estaciones con el tercio
-   más alto. null si no hay estaciones o desnivel suficientes para decir nada. */
-export function resumirPerfil(lista) {
-  if (lista.length < 9) return null;
-  const s = [...lista].sort((a, b) => a.alt - b.alt), n = Math.floor(s.length / 3);
-  const bajas = s.slice(0, n), altas = s.slice(-n);
-  const altBaja = mediana(bajas.map(e => e.alt)), altAlta = mediana(altas.map(e => e.alt));
-  if (altAlta - altBaja < 100) return null;
-  const tBaja = mediana(bajas.map(e => e.t)), tAlta = mediana(altas.map(e => e.t));
-  return { altBaja, altAlta, tBaja, tAlta, dif: tAlta - tBaja, n };
 }
 
 /* ¿El viento medido sube o baja por la ladera? 1 sube, -1 baja, 0 va de través;
@@ -254,7 +240,6 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
       const s = muestrear(x, z, alturaM(x, z));
       return s.m > 0.2 ? { t: s.t, dif: s.t - mediaZona(x, z) } : null;
     },
-    cercanas(x, z, km) { if (!actual) return []; completar(); return actual.est.filter(e => (e.x - x) ** 2 + (e.z - z) ** 2 <= km * km); },
     estacionEnPantalla(sx, sy, camara, w, h, maxPx) {
       if (!actual || !visible) return null;
       let mejor = null, md = maxPx * maxPx;
