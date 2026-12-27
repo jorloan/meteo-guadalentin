@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Prueba · Radar, viento y temperatura 3D · Meteo Guadalentín</title>
+<title>Prueba · Lluvia, viento y temperatura 3D · Meteo Guadalentín</title>
 <style>html,body{margin:0;height:100%;background:#0b1220;color:#e6edf3;font-family:system-ui,sans-serif}</style>
 </head>
 <body>
@@ -13,7 +13,7 @@
 <script>
   // radar3d.js desde jsDelivr (fijado a un commit). Script clásico con import()
   // dinámico para que funcione también desde htmlpreview.github.io.
-  import('https://cdn.jsdelivr.net/gh/jorloan/meteo-guadalentin@c5e849bebec6c6fd0a8a9bb021145fe0a39c77f1/radar3d.js')
+  import('https://cdn.jsdelivr.net/gh/jorloan/meteo-guadalentin@c92ce5dd348a2f6e0f20e1f3644b6af1374cfac3/radar3d.js')
     .then(function (m) { m.abrir({ base: 'https://meteoguadalentin.com/', sinCerrar: true }); })
     .catch(function (e) { document.body.innerHTML = '<p style="padding:20px">No se pudo cargar el radar 3D: ' + String(e).replace(/</g, '&lt;') + '</p>'; });
 </script>
