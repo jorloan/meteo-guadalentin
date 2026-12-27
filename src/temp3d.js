@@ -162,7 +162,7 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
         const dif = masas ? s.t - mediaZona(x, z) : 0;
         const c = masas ? linDif(dif) : linTemp(s.t);
         col[i * 4] = c[0]; col[i * 4 + 1] = c[1]; col[i * 4 + 2] = c[2];
-        a = s.m * (masas ? Math.min(1, Math.max(0, (Math.abs(dif) - 0.3) / 1.7)) * 0.8 : 0.68);
+        a = s.m * (masas ? Math.min(1, Math.max(0, (Math.abs(dif) - 0.3) / 1.7)) * 0.65 : 0.5);
       }
       col[i * 4 + 3] = a;
     }

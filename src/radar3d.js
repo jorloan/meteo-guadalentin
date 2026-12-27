@@ -17,7 +17,8 @@
    lluvia local con la intensidad del radar en ese punto, y la niebla se
    cierra cuanto más llueve.
    El suelo es la ortofoto de Esri con el relieve real (tiles Terrarium de
-   AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él.
+   AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él. Al acercarse
+   se cargan fotos más finas alrededor de lo que se mira (src/orto3d.js).
    Viento (botón «💨 Viento», aparte de la lluvia, src/viento3d.js): partículas con estela que
    siguen el viento medido por las estaciones (dirección y velocidad reales,
    interpoladas solo cerca de las estaciones).
@@ -38,6 +39,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
+import { crearOrto } from './orto3d.js';
 import { crearTemp, prepararTemp, sentidoLadera, cssDe, ESCALA_TEMP, ESCALA_DIF } from './temp3d.js';
 
 /* ── Zona y escalas ─────────────────────────────────────────────── */
@@ -204,7 +206,7 @@ const baseEn = (k, e) => BASE_NUBE - e * 0.22;
 const cimaEn = (k, e) => BASE_NUBE + e * (0.7 + 0.25 * onda(NODO_X[k], NODO_Z[k]));
 
 /* ── Estado de la vista ─────────────────────────────────────────── */
-let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp;
+let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp, detalle;
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
@@ -399,7 +401,7 @@ function crearEscena() {
   controles = new OrbitControls(camara, renderer.domElement);
   controles.enableDamping = true;
   controles.maxPolarAngle = Math.PI * 0.47;
-  controles.minDistance = 15; controles.maxDistance = 420;
+  controles.minDistance = 4; controles.maxDistance = 420;
   escena.add(new HemisphereLight(0xdde8ff, 0x334155, 1.7));
   const sol = new DirectionalLight(0xffffff, 1.3); sol.position.set(-80, 140, 60); escena.add(sol);
 
@@ -728,9 +730,10 @@ function alTeclado(e) {
 }
 
 // Ortofoto + relieve: el plano se rehace con vértices a la altura real y UV de Mercator
+const ORTO_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 async function cargarSuelo() {
   const [orto] = await Promise.all([
-    mosaico('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', MOVIL ? 8 : 9, true, true),
+    mosaico(ORTO_URL, MOVIL ? 9 : 10, true, true),
     cargarRelieve(),
   ]);
   const seg = MOVIL ? 160 : 260;
@@ -749,11 +752,14 @@ async function cargarSuelo() {
   let mat;
   if (orto) {
     const tx = new CanvasTexture(orto.cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = 4;
-    mat = new MeshLambertMaterial({ map: tx, color: 0x9aa3b2 }); // algo oscurecida: resaltan las nubes
+    mat = new MeshLambertMaterial({ map: tx, color: 0xc3c9d3 }); // algo oscurecida: resaltan las nubes
   } else mat = new MeshLambertMaterial({ color: 0x334155 });
   mat.side = DoubleSide;
   escena.remove(suelo); suelo.geometry.dispose(); suelo.material.dispose();
   suelo = new Mesh(geo, mat);
+  detalle = crearOrto({ plantilla: ORTO_URL, pxDeLon, pyDeLat, lonDe: x => x / KX + LON0, latDe: z => -z / KZ + LAT0, cargarImg,
+    movil: MOVIL, anisotropia: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
+  detalle.vestir(suelo);
   suelo.userData.relieve = !!relieve;
   escena.add(suelo);
   temp.ponerSuelo(suelo);
@@ -1147,6 +1153,12 @@ function bucle(t) {
   const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
   if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
   else viento.actualizar(dt, controles.target.x, controles.target.z, camara.position.distanceTo(controles.target), res, niebla);
+  if (detalle) {
+    const tf = Math.tan(camara.fov * Math.PI / 360), c = camara.position, o = controles.target;
+    if (aPie) detalle.actualizar(c.x, c.z, 0.3 + alturaOjo, tamBuf.y, tf, t);
+    // Un poco hacia la cámara: lo que está más cerca es lo que más detalle necesita
+    else detalle.actualizar(o.x + (c.x - o.x) * 0.15, o.z + (c.z - o.z) * 0.15, c.distanceTo(o), tamBuf.y, tf, t);
+  }
   if (conTemp()) {
     temp.actualizar(sueloSuaveEn);
     temp.dibujarEtiquetas(camara, innerWidth, innerHeight, renderer.getPixelRatio(), aPie ? 25 : 1e4, estElegida,
