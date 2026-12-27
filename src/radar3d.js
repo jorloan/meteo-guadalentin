@@ -40,6 +40,7 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
 import { crearOrto } from './orto3d.js';
+import { crearLugares } from './lugares3d.js';
 import { crearTemp, prepararTemp, sentidoLadera, cssDe, ESCALA_TEMP, ESCALA_DIF } from './temp3d.js';
 
 /* ── Zona y escalas ─────────────────────────────────────────────── */
@@ -206,7 +207,7 @@ const baseEn = (k, e) => BASE_NUBE - e * 0.22;
 const cimaEn = (k, e) => BASE_NUBE + e * (0.7 + 0.25 * onda(NODO_X[k], NODO_Z[k]));
 
 /* ── Estado de la vista ─────────────────────────────────────────── */
-let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp, detalle;
+let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp, detalle, lugares;
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
@@ -237,6 +238,7 @@ function crearDom() {
     #r3d input[type=range]{flex:1;accent-color:#3b82f6}
     #r3d .r3-hora{font-variant-numeric:tabular-nums;font-weight:700;min-width:5.5em;text-align:right}
     #r3d .r3-ley{font-size:.72rem;color:#9fb0c3;line-height:1.35}
+    #r3d .r3-cred{font-size:.62rem;opacity:.75}
     @media (max-width:768px){#r3d .r3-mas{display:none}}
     #r3d .r3-esc{display:flex;height:8px;border-radius:4px;overflow:hidden;max-width:360px}
     #r3d .r3-esc span{flex:1}
@@ -271,10 +273,11 @@ function crearDom() {
     #r3d.a-pie .r3-aqui{display:block}
     @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem}
       #r3d .r3-tl{flex-wrap:wrap} #r3d .r3-tl input{order:5;flex:1 0 100%} #r3d .r3-hora{margin-left:auto}
-      #r3d .r3-pad{bottom:calc(155px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(275px + env(safe-area-inset-bottom));right:12px;left:auto}
-      #r3d.con-temp .r3-pad{bottom:calc(205px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(325px + env(safe-area-inset-bottom));left:12px}}
+      #r3d .r3-pad{bottom:calc(170px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(290px + env(safe-area-inset-bottom));right:12px;left:auto}
+      #r3d.con-temp .r3-pad{bottom:calc(220px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(340px + env(safe-area-inset-bottom));left:12px}}
   </style>
-  <canvas class="r3-num"></canvas>
+  <canvas class="r3-num r3-lug"></canvas>
+  <canvas class="r3-num r3-temps"></canvas>
   <div class="r3-bar">
     <span class="r3-t">🌧 Radar de lluvia 3D</span>
     <span class="r3-modo" role="group" aria-label="Qué ver">
@@ -323,6 +326,7 @@ function crearDom() {
       tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para girar, rueda o pellizco para acercar</span>.</div>
     <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas
       <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
+    <div class="r3-ley r3-cred">Nombres: NGBE, CC BY 4.0 ign.es · Foto aérea: Esri</div>
   </div>`;
   document.body.appendChild(raiz);
   const esc = raiz.querySelector('.r3-esc');
@@ -416,13 +420,16 @@ function crearEscena() {
   crearGotas();
   crearGotasCerca();
   viento = crearViento({ escena, sueloEn: sueloSuaveEn, movil: MOVIL });
-  temp = crearTemp({ escena, alturaM: altM, lienzo: raiz.querySelector('.r3-num'), movil: MOVIL });
+  temp = crearTemp({ escena, alturaM: altM, lienzo: raiz.querySelector('.r3-temps'), movil: MOVIL });
 
   // Pueblos de referencia (tamaño fijo en pantalla, sirven igual desde arriba que a pie)
-  [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
+  const PUEBLOS = [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
    ['Mazarrón', 37.599, -1.314], ['Águilas', 37.406, -1.583], ['Cartagena', 37.606, -0.986], ['Pto. Lumbreras', 37.563, -1.810],
-   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]]
-    .forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]];
+  PUEBLOS.forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+  lugares = crearLugares({ lienzo: raiz.querySelector('.r3-lug'), xDe, zDe, yDe: sueloSuaveEn, movil: MOVIL,
+    base: import.meta.url,   // junto a radar3d.js, también en la página de prueba
+    yaPuestos: PUEBLOS.map(([n, lat, lon]) => ({ n: n.replace('Pto.', 'Puerto'), x: xDe(lon), z: zDe(lat) })) });
   // Sierras: la etiqueta va en la cumbre (máximo del relieve Terrarium). Las
   // secundarias solo se ven al acercarse, para no llenar la vista general.
   SIERRAS.forEach(([nom, lat, lon, sec, ax]) => {
@@ -609,6 +616,16 @@ function visibilidadEtiquetas() {
   }
 }
 
+// Nombres pequeños: no pueden pisar las etiquetas de pueblos y sierras ni los números de temperatura
+function dibujarLugares(t) {
+  const w = innerWidth, h = innerHeight;
+  const cajas = _cajas.map(c => [(c[0] + 1) / 2 * w, (c[1] + 1) / 2 * w, (1 - c[3]) / 2 * h, (1 - c[2]) / 2 * h]);
+  if (conTemp()) cajas.push(...temp.cajas);
+  lugares.dibujar({ cam: camara, foco: controles.target, dist: camara.position.distanceTo(controles.target), aPie, w, h,
+    pr: renderer.getPixelRatio(), cajas, ahora: t,
+    arriba: raiz.querySelector('.r3-bar').offsetHeight, abajo: raiz.querySelector('.r3-pie').offsetHeight });
+}
+
 function ajustar() {
   if (!renderer) return;
   const w = window.innerWidth, h = window.innerHeight;
@@ -763,6 +780,7 @@ async function cargarSuelo() {
   suelo.userData.relieve = !!relieve;
   escena.add(suelo);
   temp.ponerSuelo(suelo);
+  lugares.relieveNuevo();
   if (conTemp() && !relieve) msg('No se pudo cargar el relieve: sin altitudes no se puede pintar la temperatura');
   for (let k = 0; k < NG; k++) NODO_SUELO[k] = sueloEn(NODO_X[k], NODO_Z[k]);
   escena.children.forEach(o => { if (o.isSprite && o.userData.lat) o.position.y = alturaEn(o.userData.lat, o.userData.lon) + 0.3; });
@@ -1165,6 +1183,7 @@ function bucle(t) {
       raiz.querySelector('.r3-bar').offsetHeight + 4, raiz.querySelector('.r3-pie').offsetHeight + 6);
     }
   visibilidadEtiquetas();
+  dibujarLugares(t);
   renderer.render(escena, camara);
 }
 
