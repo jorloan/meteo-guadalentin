@@ -12,12 +12,13 @@
    Debajo de la nube caen gotas (nieve: copos blancos lentos); el número de
    gotas es proporcional a la intensidad de lluvia (Marshall-Palmer,
    Z = 200·R^1.6).
-   Modo «🚶 Bajo la lluvia»: cámara a ras de suelo, se camina o vuela con los
+   Modo «🚶 A pie»: se baja al punto que marca la cruz del centro. Cámara a ras de suelo, se camina o vuela con los
    botones / teclado y se mira arrastrando; alrededor de la cámara cae una
    lluvia local con la intensidad del radar en ese punto, y la niebla se
    cierra cuanto más llueve.
    El suelo es la ortofoto de Esri con el relieve real (tiles Terrarium de
-   AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él.
+   AWS) exagerado ×4. Si alguno de los dos falla, se sigue sin él. Al acercarse
+   se cargan fotos más finas alrededor de lo que se mira (src/orto3d.js).
    Viento (botón «💨 Viento», aparte de la lluvia, src/viento3d.js): partículas con estela que
    siguen el viento medido por las estaciones (dirección y velocidad reales,
    interpoladas solo cerca de las estaciones).
@@ -34,10 +35,13 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
   PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
-  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2, Vector3,
+  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2, Vector3, MOUSE, TOUCH,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
+import { crearOrto } from './orto3d.js';
+import { crearLugares } from './lugares3d.js';
+import { crearCarteles } from './carteles3d.js';
 import { crearTemp, prepararTemp, sentidoLadera, cssDe, ESCALA_TEMP, ESCALA_DIF } from './temp3d.js';
 
 /* ── Zona y escalas ─────────────────────────────────────────────── */
@@ -204,7 +208,7 @@ const baseEn = (k, e) => BASE_NUBE - e * 0.22;
 const cimaEn = (k, e) => BASE_NUBE + e * (0.7 + 0.25 * onda(NODO_X[k], NODO_Z[k]));
 
 /* ── Estado de la vista ─────────────────────────────────────────── */
-let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp;
+let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGotas, gotasCerca, matCerca, viento, temp, detalle, lugares, carteles;
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
@@ -235,6 +239,7 @@ function crearDom() {
     #r3d input[type=range]{flex:1;accent-color:#3b82f6}
     #r3d .r3-hora{font-variant-numeric:tabular-nums;font-weight:700;min-width:5.5em;text-align:right}
     #r3d .r3-ley{font-size:.72rem;color:#9fb0c3;line-height:1.35}
+    #r3d .r3-cred{font-size:.62rem;opacity:.75}
     @media (max-width:768px){#r3d .r3-mas{display:none}}
     #r3d .r3-esc{display:flex;height:8px;border-radius:4px;overflow:hidden;max-width:360px}
     #r3d .r3-esc span{flex:1}
@@ -263,16 +268,23 @@ function crearDom() {
     #r3d .r3-pad{position:absolute;right:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
       grid-template-columns:repeat(3,52px);grid-template-rows:repeat(2,52px);gap:6px}
     #r3d.a-pie .r3-pad{display:grid}
+    #r3d .r3-cruz{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:none;opacity:.85;
+      background:linear-gradient(#fff,#fff) 50% 50%/2px 22px no-repeat,linear-gradient(#fff,#fff) 50% 50%/22px 2px no-repeat;
+      filter:drop-shadow(0 0 2px #0b1220) drop-shadow(0 0 1px #0b1220)}
+    #r3d .r3-giro{position:absolute;right:12px;top:calc(50% - 50px);display:flex;flex-direction:column;gap:6px}
+    #r3d .r3-giro button{width:44px;height:44px;font-size:1.25rem;padding:0;background:rgba(11,18,32,.55)}
+    #r3d.a-pie .r3-cruz,#r3d.a-pie .r3-giro{display:none}
     #r3d .r3-pad button{font-size:1.25rem;padding:0;min-height:52px;background:rgba(11,18,32,.55)}
     #r3d .r3-aqui{position:absolute;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
       background:#0b1220cc;padding:6px 10px;border-radius:8px;font-size:.8rem;line-height:1.4}
     #r3d.a-pie .r3-aqui{display:block}
     @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem}
       #r3d .r3-tl{flex-wrap:wrap} #r3d .r3-tl input{order:5;flex:1 0 100%} #r3d .r3-hora{margin-left:auto}
-      #r3d .r3-pad{bottom:calc(155px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(275px + env(safe-area-inset-bottom));right:12px;left:auto}
-      #r3d.con-temp .r3-pad{bottom:calc(205px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(325px + env(safe-area-inset-bottom));left:12px}}
+      #r3d .r3-pad{bottom:calc(170px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(290px + env(safe-area-inset-bottom));right:12px;left:auto}
+      #r3d.con-temp .r3-pad{bottom:calc(220px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(340px + env(safe-area-inset-bottom));left:12px}}
   </style>
-  <canvas class="r3-num"></canvas>
+  <canvas class="r3-num r3-lug"></canvas>
+  <canvas class="r3-num r3-temps"></canvas>
   <div class="r3-bar">
     <span class="r3-t">🌧 Radar de lluvia 3D</span>
     <span class="r3-modo" role="group" aria-label="Qué ver">
@@ -280,13 +292,18 @@ function crearDom() {
       <button type="button" data-modo="viento" title="Solo el viento de las estaciones (no descarga el radar)">💨<span class="r3-txt"> Viento</span></button>
       <button type="button" data-modo="temp" title="Temperatura del aire y viento (partículas blancas)">🌡<span class="r3-txt"> Temp</span></button>
     </span>
-    <button type="button" data-a="pie" title="Bajar al suelo y moverse bajo la lluvia">🚶 Bajo la lluvia</button>
+    <button type="button" data-a="pie" title="Bajar al suelo donde está la cruz y moverse a pie">🚶 A pie</button>
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
     <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
   <div class="r3-msg">⏳ Cargando radar…</div>
   <div class="r3-aqui"></div>
   <div class="r3-est" hidden><button type="button" data-a="cerrar-est" title="Cerrar">✕</button><div class="r3-est-txt"></div></div>
+  <div class="r3-cruz" title="Aquí bajas con «A pie»"></div>
+  <div class="r3-giro">
+    <button type="button" data-m="girai" title="Girar la vista a la izquierda">⟲</button>
+    <button type="button" data-m="girad" title="Girar la vista a la derecha">⟳</button>
+  </div>
   <div class="r3-pad">
     <button type="button" data-m="sube" title="Subir (E)">⤴</button>
     <button type="button" data-m="ade" title="Avanzar (W / ↑)">⬆</button>
@@ -316,11 +333,11 @@ function crearDom() {
       <span class="r3-mas">Los números son medidas; el color entre ellos es una estimación, y sin estaciones cerca no se pinta. Relieve exagerado ×${EXAG_RELIEVE}.</span></div>
     <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
       Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Relieve exagerado ×${EXAG_RELIEVE}.
-      Arrastra para girar, rueda o pellizco para acercar</span>.</div>
+      Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-viento" style="display:none">Las estelas siguen el viento medido por las estaciones (solo cerca de ellas); las flechas son cada estación,
-      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para girar, rueda o pellizco para acercar</span>.</div>
-    <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas
-      <span class="r3-mas">(o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido)</span>.</div>
+      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
+    <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas<span class="r3-mas"> (o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido). Los carteles salen de su sitio en el suelo: más grandes, más cerca; tenues, detrás de una montaña</span>.</div>
+    <div class="r3-ley r3-cred">Nombres: NGBE, CC BY 4.0 ign.es · Foto aérea: Esri</div>
   </div>`;
   document.body.appendChild(raiz);
   const esc = raiz.querySelector('.r3-esc');
@@ -398,8 +415,13 @@ function crearEscena() {
   camara.rotation.order = 'YXZ';
   controles = new OrbitControls(camara, renderer.domElement);
   controles.enableDamping = true;
+  // Como un mapa: arrastrar (un dedo) desplaza; botón derecho, Mayús/Ctrl o dos dedos giran
+  controles.mouseButtons = { LEFT: MOUSE.PAN, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.ROTATE };
+  controles.touches = { ONE: TOUCH.PAN, TWO: TOUCH.DOLLY_ROTATE };
+  controles.screenSpacePanning = false;
+  controles.zoomToCursor = true;
   controles.maxPolarAngle = Math.PI * 0.47;
-  controles.minDistance = 15; controles.maxDistance = 420;
+  controles.minDistance = 4; controles.maxDistance = 420;
   escena.add(new HemisphereLight(0xdde8ff, 0x334155, 1.7));
   const sol = new DirectionalLight(0xffffff, 1.3); sol.position.set(-80, 140, 60); escena.add(sol);
 
@@ -414,13 +436,17 @@ function crearEscena() {
   crearGotas();
   crearGotasCerca();
   viento = crearViento({ escena, sueloEn: sueloSuaveEn, movil: MOVIL });
-  temp = crearTemp({ escena, alturaM: altM, lienzo: raiz.querySelector('.r3-num'), movil: MOVIL });
+  temp = crearTemp({ escena, alturaM: altM, lienzo: raiz.querySelector('.r3-temps'), movil: MOVIL });
 
   // Pueblos de referencia (tamaño fijo en pantalla, sirven igual desde arriba que a pie)
-  [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
+  const PUEBLOS = [['Totana', 37.769, -1.502], ['Lorca', 37.677, -1.701], ['Alhama', 37.851, -1.425], ['Murcia', 37.992, -1.131],
    ['Mazarrón', 37.599, -1.314], ['Águilas', 37.406, -1.583], ['Cartagena', 37.606, -0.986], ['Pto. Lumbreras', 37.563, -1.810],
-   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]]
-    .forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+   ['Caravaca', 38.106, -1.861], ['Mula', 38.042, -1.490], ['Almería', 36.84, -2.46], ['Huércal-Overa', 37.389, -1.944]];
+  PUEBLOS.forEach(([nom, lat, lon]) => escena.add(etiqueta(nom, lat, lon)));
+  lugares = crearLugares({ lienzo: raiz.querySelector('.r3-lug'), xDe, zDe, yDe: sueloSuaveEn, movil: MOVIL,
+    base: import.meta.url,   // junto a radar3d.js, también en la página de prueba
+    yaPuestos: PUEBLOS.map(([n, lat, lon]) => ({ n: n.replace('Pto.', 'Puerto'), x: xDe(lon), z: zDe(lat) })) });
+  carteles = crearCarteles({ lienzo: raiz.querySelector('.r3-lug'), yDe: sueloSuaveEn, movil: MOVIL });
   // Sierras: la etiqueta va en la cumbre (máximo del relieve Terrarium). Las
   // secundarias solo se ven al acercarse, para no llenar la vista general.
   SIERRAS.forEach(([nom, lat, lon, sec, ax]) => {
@@ -447,7 +473,7 @@ function crearEscena() {
   lienzo.addEventListener('pointerup', e => {
     if (!toque || Math.hypot(e.clientX - toque.x, e.clientY - toque.y) > 8 || performance.now() - toque.t > 500) return;
     const r = lienzo.getBoundingClientRect();
-    const est = (conTemp() ? temp : viento).estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, camara, r.width, r.height, MOVIL ? 34 : 22);
+    const est = aPie ? carteles.estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, MOVIL ? 24 : 16) : (conTemp() ? temp : viento).estacionEnPantalla(e.clientX - r.left, e.clientY - r.top, camara, r.width, r.height, MOVIL ? 34 : 22);
     if (est || estElegida) { estElegida = est && est.id; pintarEstacion(); }
   });
 
@@ -578,7 +604,7 @@ function etiqueta(texto, lat, lon, tipo) {
   const s = new Sprite(new SpriteMaterial({ map: tx, depthTest: false, transparent: true, sizeAttenuation: false }));
   const f = sierra ? (MOVIL ? 0.75 : 0.85) : 1;
   s.scale.set(0.16 * cv.width / 256 * f, 0.04 * f, 1);
-  s.userData = { lat, lon, tipo, ancho: ancho / cv.width };  // fracción del sprite ocupada por el texto
+  s.userData = { nombre: texto, lat, lon, tipo, ancho: ancho / cv.width };  // fracción del sprite ocupada por el texto
   s.position.set(xDe(lon), 0.3, zDe(lat));
   if (sierra) s.center.set(0.5, 0.15);  // la sierra, encima de su cumbre (los pueblos, centrados en el punto)
   s.renderOrder = sierra ? 9 : 10;
@@ -588,12 +614,13 @@ function etiqueta(texto, lat, lon, tipo) {
 // taparía en pantalla a un pueblo (o a otra sierra más importante) se oculta.
 const _v = new Vector3(), _cajas = [];
 function visibilidadEtiquetas() {
-  const ref = aPie ? camara.position : controles.target;
-  const cerca = aPie ? 60 : (camara.position.distanceTo(controles.target) < DIST_SIERRA2 ? DIST_SIERRA2 : 0);
+  const ref = controles.target;
+  const cerca = camara.position.distanceTo(controles.target) < DIST_SIERRA2 ? DIST_SIERRA2 : 0;
   const P = camara.projectionMatrix.elements, sx = P[0], sy = P[5];
   const prio = o => o.userData.tipo === 'sierra2' ? 2 : o.userData.tipo ? 1 : 0;
   const lista = escena.children.filter(o => o.isSprite && o.userData.lat).sort((a, b) => prio(a) - prio(b));
   _cajas.length = 0;
+  if (aPie) { lista.forEach(o => { o.visible = false; }); return; }   // a pie se dibujan como carteles
   for (const o of lista) {
     const t = o.userData.tipo;
     if (t === 'sierra2' && (o.position.x - ref.x) ** 2 + (o.position.z - ref.z) ** 2 > cerca * cerca) { o.visible = false; continue; }
@@ -605,6 +632,47 @@ function visibilidadEtiquetas() {
     if (t && _cajas.some(c => caja[0] < c[1] && caja[1] > c[0] && caja[2] < c[3] && caja[3] > c[2])) { o.visible = false; continue; }
     o.visible = true; _cajas.push(caja);
   }
+}
+
+// Nombres pequeños: no pueden pisar las etiquetas de pueblos y sierras ni los números de temperatura
+function dibujarLugares(t) {
+  const w = innerWidth, h = innerHeight;
+  const cajas = _cajas.map(c => [(c[0] + 1) / 2 * w, (c[1] + 1) / 2 * w, (1 - c[3]) / 2 * h, (1 - c[2]) / 2 * h]);
+  if (conTemp()) cajas.push(...temp.cajas);
+  lugares.dibujar({ cam: camara, foco: controles.target, dist: camara.position.distanceTo(controles.target), w, h,
+    pr: renderer.getPixelRatio(), cajas, ahora: t,
+    arriba: raiz.querySelector('.r3-bar').offsetHeight, abajo: raiz.querySelector('.r3-pie').offsetHeight });
+}
+
+// A pie: pueblos, sierras, parajes y datos de las estaciones como carteles clavados
+// al suelo, que menguan con la distancia (carteles3d.js)
+const KM_PIE = { dato: 25, pueblo: 70, sierra: 90, sierra2: 60 };
+function dibujarCarteles(t) {
+  const p = camara.position, lim = escena.fog.far * 0.8, items = [];   // con lluvia fuerte no se ve lejos
+  const d2 = o => (o.x - p.x) ** 2 + (o.z - p.z) ** 2;
+  const con = (conTemp() ? temp.actual : modo === 'viento' && viento.actual) || null;
+  if (con) {
+    con.est.filter(e => d2(e) < KM_PIE.dato ** 2).sort((a, b) => (b.id === estElegida) - (a.id === estElegida) || d2(a) - d2(b)).slice(0, MOVIL ? 8 : 16).forEach(e => {
+      const c = conTemp() ? null : colorKmh(e.kmh);
+      items.push({ id: 'e' + e.id, est: e, tipo: 'dato', x: e.x, z: e.z, y: sueloSuaveEn(e.x, e.z), max: Math.min(lim, KM_PIE.dato),
+        texto: c ? (e.kmh < 1 ? 'calma' : Math.round(e.kmh) + ' km/h') : e.t.toFixed(1) + '°', fondo: c ? c.fondo : temp.colorDe(e), tinta: c ? c.tinta : temp.tintaDe(e) });
+    });
+  }
+  escena.children.filter(o => o.isSprite && o.userData.lat).sort((a, b) => !!a.userData.tipo - !!b.userData.tipo || d2(a.position) - d2(b.position)).forEach(o => {
+    const u = o.userData, q = o.position;
+    items.push({ id: 'n' + u.nombre, texto: u.nombre, tipo: u.tipo ? 'sierra' : 'pueblo', fijo: !u.tipo, x: q.x, z: q.z,
+      y: u.tipo ? q.y : sueloSuaveEn(q.x, q.z), max: Math.min(lim, KM_PIE[u.tipo || 'pueblo']) });
+  });
+  lugares.alrededor(p, t).forEach(o => items.push({ id: o.n + o.x, texto: o.n, tipo: o.niv === 3 ? 3 : o.niv === 1 ? 'pueblo' : 2, x: o.x, y: o.y, z: o.z, max: lim }));
+  // Ni debajo del recuadro de datos ni de los botones de moverse
+  const ocupadas = ['.r3-aqui', '.r3-pad'].map(q => { const r = raiz.querySelector(q).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; });
+  carteles.dibujar({ items, ocupadas, cam: camara, w: innerWidth, h: innerHeight, pr: renderer.getPixelRatio(), elegida: estElegida, ahora: t,
+    arriba: raiz.querySelector('.r3-bar').offsetHeight, abajo: raiz.querySelector('.r3-pie').offsetHeight });
+}
+// Color de una velocidad con la misma escala de la leyenda, y tinta que se lea encima
+function colorKmh(v) {
+  let i = 0; while (i < ESCALA_VIENTO.length - 1 && v >= ESCALA_VIENTO[i + 1][0]) i++;
+  return { fondo: ESCALA_VIENTO[i][1], tinta: i >= ESCALA_VIENTO.length - 2 ? '#fff' : '#0b1220' };
 }
 
 function ajustar() {
@@ -620,7 +688,7 @@ function vistaInicial() {
 }
 
 /* ── Modo a pie ─────────────────────────────────────────────────── */
-const textoPie = () => (aPie ? '🛰 Vista aérea' : conLluvia() ? '🚶 Bajo la lluvia' : '🚶 A pie');
+const textoPie = () => (aPie ? '🛰 Vista aérea' : '🚶 A pie');
 function ponerLeyendas() {
   raiz.querySelector('.r3-ley-alto').style.display = !aPie && conLluvia() ? '' : 'none';
   raiz.querySelector('.r3-ley-viento').style.display = !aPie && modo === 'viento' ? '' : 'none';
@@ -636,22 +704,12 @@ function alternarPie() {
   gotasCerca.visible = aPie;
   botones.clear();
   if (aPie) {
-    // Se baja donde mira la vista aérea, mirando en la misma dirección
+    // Se baja donde mira la vista aérea, y mirando en la misma dirección
     const t = controles.target;
     const dx = t.x - camara.position.x, dz = t.z - camara.position.z;
     yaw = Math.atan2(-dx, -dz); pitch = 0.12;
     alturaOjo = 0.25;
-    // Se aterriza donde más llueve a menos de ~30 km de ese punto (si llueve en algún sitio)
-    let x = t.x, z = t.z;
-    if (campoActual) {
-      let mejor = DBZ_GOTAS - 0.01;
-      for (let k = 0; k < NG; k++) {
-        const dd = campoActual.campo[k];
-        if (dd <= mejor) continue;
-        if ((NODO_X[k] - t.x) ** 2 + (NODO_Z[k] - t.z) ** 2 > 900) continue;
-        mejor = dd; x = NODO_X[k]; z = NODO_Z[k];
-      }
-    }
+    const x = t.x, z = t.z;   // el punto de la cruz, en el centro de la pantalla
     camara.position.set(x, sueloEn(x, z) + alturaOjo, z);
     camara.near = 0.01; camara.far = 600; camara.fov = 65;
   } else {
@@ -674,6 +732,31 @@ function ecoEn(x, z) {
   if (i < 0 || j < 0 || i >= GW || j >= GH) return { d: SIN_ECO, nieve: false };
   const k = j * GW + i;
   return { d: campoActual.campo[k], nieve: !!campoActual.nieve[k], k };
+}
+
+// Vista aérea: el centro de giro va pegado al terreno, no se sale del mapa y la
+// cámara no se mete bajo una montaña
+function moverAerea(dt) {
+  const o = controles.target, c = camara.position;
+  const giro = (botones.has('girai') ? 1 : 0) - (botones.has('girad') ? 1 : 0);
+  if (giro) {
+    const a = giro * 1.1 * dt, dx = c.x - o.x, dz = c.z - o.z;
+    c.x = o.x + dx * Math.cos(a) - dz * Math.sin(a); c.z = o.z + dx * Math.sin(a) + dz * Math.cos(a);
+  }
+  // Flechas o WASD: desplazarse, más deprisa cuanto más lejos está la cámara
+  const ade = (teclas.has('w') || teclas.has('arrowup') ? 1 : 0) - (teclas.has('s') || teclas.has('arrowdown') ? 1 : 0);
+  const lat = (teclas.has('d') || teclas.has('arrowright') ? 1 : 0) - (teclas.has('a') || teclas.has('arrowleft') ? 1 : 0);
+  if (ade || lat) {
+    const v = c.distanceTo(o) * 0.7 * dt, h = Math.hypot(o.x - c.x, o.z - c.z) || 1, fx = (o.x - c.x) / h, fz = (o.z - c.z) / h;
+    const mx = (fx * ade - fz * lat) * v, mz = (fz * ade + fx * lat) * v;
+    o.x += mx; o.z += mz; c.x += mx; c.z += mz;
+  }
+  controles.update();
+  const x = Math.max(xDe(LON_MIN), Math.min(xDe(LON_MAX), o.x)), z = Math.max(zDe(LAT_MAX), Math.min(zDe(LAT_MIN), o.z));
+  const y = (sueloSuaveEn(x, z) - o.y) * Math.min(1, dt * 5);
+  c.x += x - o.x; c.z += z - o.z; c.y += y;
+  o.set(x, o.y + y, z);
+  c.y = Math.max(c.y, sueloSuaveEn(c.x, c.z) + 0.8);
 }
 
 function moverAPie(dt) {
@@ -724,13 +807,14 @@ function moverAPie(dt) {
 function alTeclado(e) {
   if (e.key === 'Escape') { if (aPie) alternarPie(); else cerrar(); return; }
   if (e.type === 'keydown') teclas.add(e.key.toLowerCase()); else teclas.delete(e.key.toLowerCase());
-  if (aPie && /^(arrow|page)/i.test(e.key)) e.preventDefault();
+  if (/^(arrow|page)/i.test(e.key)) e.preventDefault();
 }
 
 // Ortofoto + relieve: el plano se rehace con vértices a la altura real y UV de Mercator
+const ORTO_URL = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 async function cargarSuelo() {
   const [orto] = await Promise.all([
-    mosaico('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', MOVIL ? 8 : 9, true, true),
+    mosaico(ORTO_URL, MOVIL ? 9 : 10, true, true),
     cargarRelieve(),
   ]);
   const seg = MOVIL ? 160 : 260;
@@ -749,14 +833,18 @@ async function cargarSuelo() {
   let mat;
   if (orto) {
     const tx = new CanvasTexture(orto.cv); tx.colorSpace = SRGBColorSpace; tx.anisotropy = 4;
-    mat = new MeshLambertMaterial({ map: tx, color: 0x9aa3b2 }); // algo oscurecida: resaltan las nubes
+    mat = new MeshLambertMaterial({ map: tx, color: 0xc3c9d3 }); // algo oscurecida: resaltan las nubes
   } else mat = new MeshLambertMaterial({ color: 0x334155 });
   mat.side = DoubleSide;
   escena.remove(suelo); suelo.geometry.dispose(); suelo.material.dispose();
   suelo = new Mesh(geo, mat);
+  detalle = crearOrto({ plantilla: ORTO_URL, pxDeLon, pyDeLat, lonDe: x => x / KX + LON0, latDe: z => -z / KZ + LAT0, cargarImg,
+    movil: MOVIL, anisotropia: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
+  detalle.vestir(suelo);
   suelo.userData.relieve = !!relieve;
   escena.add(suelo);
   temp.ponerSuelo(suelo);
+  lugares.relieveNuevo();
   if (conTemp() && !relieve) msg('No se pudo cargar el relieve: sin altitudes no se puede pintar la temperatura');
   for (let k = 0; k < NG; k++) NODO_SUELO[k] = sueloEn(NODO_X[k], NODO_Z[k]);
   escena.children.forEach(o => { if (o.isSprite && o.userData.lat) o.position.y = alturaEn(o.userData.lat, o.userData.lon) + 0.3; });
@@ -1142,17 +1230,25 @@ function bucle(t) {
   const s = (t - t0) / 1000;
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
-  if (aPie) moverAPie(dt); else controles.update();
+  if (aPie) moverAPie(dt); else moverAerea(dt);
   renderer.getDrawingBufferSize(tamBuf);
   const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
   if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
   else viento.actualizar(dt, controles.target.x, controles.target.z, camara.position.distanceTo(controles.target), res, niebla);
+  if (detalle) {
+    const tf = Math.tan(camara.fov * Math.PI / 360), c = camara.position, o = controles.target;
+    if (aPie) detalle.actualizar(c.x, c.z, 0.3 + alturaOjo, tamBuf.y, tf, t);
+    // Un poco hacia la cámara: lo que está más cerca es lo que más detalle necesita
+    else detalle.actualizar(o.x + (c.x - o.x) * 0.15, o.z + (c.z - o.z) * 0.15, c.distanceTo(o), tamBuf.y, tf, t);
+  }
   if (conTemp()) {
     temp.actualizar(sueloSuaveEn);
-    temp.dibujarEtiquetas(camara, innerWidth, innerHeight, renderer.getPixelRatio(), aPie ? 25 : 1e4, estElegida,
+    if (aPie) temp.borrarEtiquetas();
+    else temp.dibujarEtiquetas(camara, innerWidth, innerHeight, renderer.getPixelRatio(), 1e4, estElegida,
       raiz.querySelector('.r3-bar').offsetHeight + 4, raiz.querySelector('.r3-pie').offsetHeight + 6);
     }
   visibilidadEtiquetas();
+  if (aPie) dibujarCarteles(t); else dibujarLugares(t);
   renderer.render(escena, camara);
 }
 

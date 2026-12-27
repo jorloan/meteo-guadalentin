@@ -162,7 +162,7 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
         const dif = masas ? s.t - mediaZona(x, z) : 0;
         const c = masas ? linDif(dif) : linTemp(s.t);
         col[i * 4] = c[0]; col[i * 4 + 1] = c[1]; col[i * 4 + 2] = c[2];
-        a = s.m * (masas ? Math.min(1, Math.max(0, (Math.abs(dif) - 0.3) / 1.7)) * 0.8 : 0.68);
+        a = s.m * (masas ? Math.min(1, Math.max(0, (Math.abs(dif) - 0.3) / 1.7)) * 0.65 : 0.5);
       }
       col[i * 4 + 3] = a;
     }
@@ -172,6 +172,7 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
 
   // Etiquetas con el valor MEDIDO de cada estación (las que caben; el resto, un punto)
   const v = new Vector3();
+  let cajas = [];
   function dibujarEtiquetas(camara, w, h, pr, maxKm, elegida, arriba, abajo) {
     if (lienzo.width !== Math.round(w * pr) || lienzo.height !== Math.round(h * pr)) { lienzo.width = Math.round(w * pr); lienzo.height = Math.round(h * pr); }
     cx.setTransform(pr, 0, 0, pr, 0, 0);
@@ -193,7 +194,7 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
     }
     // Orden fijo (no por distancia) para que las etiquetas no parpadeen al girar
     p.sort((a, b) => (b.e.id === elegida) - (a.e.id === elegida) || (a.e.id < b.e.id ? -1 : 1));
-    const puestas = [];
+    const puestas = []; cajas = puestas;
     for (const q of p) {
       const cabe = !puestas.some(o => Math.abs(o.sx - q.sx) < celda && Math.abs(o.sy - q.sy) < al + 7);
       if (cabe) puestas.push(q); else q.punto = true;
@@ -221,6 +222,9 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
 
   return {
     ponerSuelo, irA, dibujarEtiquetas,
+    borrarEtiquetas() { cx.clearRect(0, 0, lienzo.width, lienzo.height); cajas = []; },
+    // Rectángulos ocupados por los números en pantalla [x0, x1, y0, y1]
+    get cajas() { return cajas.map(q => [q.sx - 21, q.sx + 21, q.sy - 11, q.sy + 11]); },
     ponerDatos(d, epoch) { datos = d || []; actual = null; irA(epoch); },
     // Una vez por fotograma: repinta solo si cambió la hora, el estilo o el relieve
     actualizar(yDe) {
@@ -252,5 +256,6 @@ export function crearTemp({ escena, alturaM, lienzo, movil }) {
       return mejor;
     },
     colorDe: e => cssDe(color(e)),
+    tintaDe(e) { const c = color(e); return c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 < 130 ? '#fff' : '#0b1220'; },
   };
 }
