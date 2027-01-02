@@ -994,15 +994,6 @@ L.control.zoom({position:'bottomleft'}).addTo(map);
 map.attributionControl.setPrefix(false);
 map.createPane('hp');
 map.getPane('hp').style.zIndex=390;
-// 10px en vez de los 14px originales: con los miles de celdas que genera
-// turf.interpolate() con las estaciones actuales (ver más abajo, en
-// render()), un filter:blur() de este tamaño sobre tantas formas SVG a la
-// vez es justo el patrón que más cuesta de componer en Safari/iOS — más
-// que en Chrome, que lo acelera mejor — y es la sospecha más fundada de
-// por qué la web se queda colgada para siempre en iPhone con solo abrir
-// el mapa (nov 2026). Se reduce un poco el radio aquí, y el número de
-// celdas de forma más decisiva en render(), para aliviarlo.
-map.getPane('hp').style.filter='blur(10px)';
 
 // ── Radar de lluvia ────────────────────────────────────────────
 // Dos fuentes:
@@ -2858,6 +2849,83 @@ function pintarMarcadores(){
 }
 map.on('zoomend',pintarMarcadores);
 
+// ── Fondo de color continuo (capa «Mapa de calor») ──────────
+// Hasta ene 2027 eran cuadrados SVG de 8-9 km (turf.interpolate) con un
+// filter:blur(): de cerca se veían como píxeles enormes, y ese desenfoque
+// era lo que más le costaba a Safari. Ahora los valores se interpolan en una
+// rejilla de ~2 km, se afinan 4 veces más y se pintan en un canvas pequeño,
+// que cada tesela del mapa estira sin saltos.
+// Colores a mitad de cada tramo de la leyenda: entre ellos se degrada.
+var FONDO_TRAMOS={
+  wind:[[2.5,'#b2dfdb'],[7.5,'#81c784'],[15,'#fbc02d'],[25,'#f57f17'],[35,'#e65100'],[45,'#b71c1c']],
+  humidity:[[40,'#90caf9'],[60,'#42a5f5'],[80,'#1976d2'],[95,'#0d47a1']]
+};
+function colFondo(v,p){
+  var t=FONDO_TRAMOS[p];
+  if(!t) return col(v,p);
+  if(v<=t[0][0]) return t[0][1];
+  for(var i=1;i<t.length;i++) if(v<=t[i][0]){
+    var h=function(c){ return [1,3,5].map(function(k){ return parseInt(c.substr(k,2),16); }); };
+    return lerp(h(t[i-1][1]),h(t[i][1]),(v-t[i-1][0])/(t[i][0]-t[i-1][0]));
+  }
+  return t[t.length-1][1];
+}
+function capaFondo(pts,p){
+  var R=Math.PI/180, KM=111.32, FINO=4, MARGEN=10;
+  var my=function(lat){ return Math.log(Math.tan(Math.PI/4+lat*R/2))/R; };   // Mercator, en grados
+  var s=90,n=-90,w=180,e=-180;
+  pts.forEach(function(q){ s=Math.min(s,q.lat); n=Math.max(n,q.lat); w=Math.min(w,q.lon); e=Math.max(e,q.lon); });
+  var kx=KM*Math.cos((s+n)/2*R);   // km por grado de longitud (y de Mercator)
+  w-=MARGEN/kx; e+=MARGEN/kx;
+  var y0=my(n)+MARGEN/kx, y1=my(s)-MARGEN/kx;
+  // Como mucho 160 celdas por lado, por si una estación lejana estira la zona.
+  var paso=Math.max(2,(e-w)*kx/160,(y0-y1)*kx/160);
+  var nx=Math.ceil((e-w)*kx/paso)+1, ny=Math.ceil((y0-y1)*kx/paso)+1;
+  // Inverso de la distancia, suavizado a pocos km para que una estación
+  // suelta no deje un punto: la racha cambia mucho entre vecinas.
+  var exp=(p==='temp'?2:esParamRiesgo(p)?6:4)/2, r2=p==='wind'?9:2;
+  var xs=pts.map(function(q){ return (q.lon-w)*kx; }), ys=pts.map(function(q){ return (y0-my(q.lat))*kx; });
+  var g=new Float32Array(nx*ny), i, j, k;
+  for(j=0;j<ny;j++) for(i=0;i<nx;i++){
+    var sv=0, sw=0;
+    for(k=0;k<pts.length;k++){
+      var dx=xs[k]-i*paso, dy=ys[k]-j*paso, d=dx*dx+dy*dy+r2, pe=1/(exp===1?d:exp===2?d*d:d*d*d);
+      sw+=pe; sv+=pe*pts[k].v;
+    }
+    g[j*nx+i]=sv/sw;
+  }
+  // Paleta precalculada: el navegador traduce cualquier color CSS a RGBA.
+  var vmin=Infinity, vmax=-Infinity, N=512;
+  g.forEach(function(v){ if(v<vmin) vmin=v; if(v>vmax) vmax=v; });
+  var esc=(vmax-vmin)/(N-1)||1;
+  var pal=document.createElement('canvas'); pal.width=N; pal.height=1;
+  var pc=pal.getContext('2d');
+  for(k=0;k<N;k++){ pc.fillStyle=colFondo(vmin+k*esc,p); pc.fillRect(k,0,1,1); }
+  var P=pc.getImageData(0,0,N,1).data;
+  var W=(nx-1)*FINO+1, H=(ny-1)*FINO+1;
+  var base=document.createElement('canvas'); base.width=W; base.height=H;
+  var bc=base.getContext('2d'), im=bc.createImageData(W,H), D=im.data, borde=MARGEN/paso*FINO;
+  for(var y=0;y<H;y++) for(var x=0;x<W;x++){
+    var gi=Math.min(nx-2,Math.floor(x/FINO)), gj=Math.min(ny-2,Math.floor(y/FINO));
+    var a=x/FINO-gi, b=y/FINO-gj, q=gj*nx+gi;
+    var v=(g[q]*(1-a)+g[q+1]*a)*(1-b)+(g[q+nx]*(1-a)+g[q+nx+1]*a)*b;
+    var c=Math.round((v-vmin)/esc)*4, o=(y*W+x)*4;
+    D[o]=P[c]; D[o+1]=P[c+1]; D[o+2]=P[c+2];
+    D[o+3]=P[c+3]*Math.min(1,x/borde,y/borde,(W-1-x)/borde,(H-1-y)/borde);   // se desvanece en el borde
+  }
+  bc.putImageData(im,0,0);
+  var ancho=(nx-1)*paso/kx, alto=(ny-1)*paso/kx;
+  var Capa=L.GridLayer.extend({ createTile:function(t){
+    var T=this.getTileSize().x, el=document.createElement('canvas'); el.width=el.height=T;
+    var u=T*Math.pow(2,t.z)/360, cx=el.getContext('2d');   // px por grado
+    cx.imageSmoothingEnabled=true;
+    var bx=(w+180)*u-t.x*T, by=(180-y0)*u-t.y*T;
+    if(bx<T&&by<T&&bx+ancho*u>0&&by+alto*u>0) cx.drawImage(base,bx,by,ancho*u,alto*u);
+    return el;
+  }});
+  return new Capa({pane:'hp',opacity:window.HO});
+}
+
 // ── Render principal ───────────────────────────────────────
 function render(){
   // Todo el cuerpo va también en un try/catch general (además del que ya
@@ -3128,17 +3196,13 @@ function render(){
     (function(id,h,par){mk.on('click',function(){showPanel(id,h,null,par);});})(est.stationID,fh,pRender);
     mk.bindTooltip('<b>'+nm+'</b>'+(estiado?' ⏱':''),{direction:'top',offset:[0,-16],opacity:0.9});
     _marcadores.push({mk:mk,lat:est.lat,lon:est.lon,v:v,nm:nm});
-    feats.push(turf.point([est.lon,est.lat],{value:v}));
+    if(isFinite(v)) feats.push({lon:+est.lon,lat:+est.lat,v:+v});
     }catch(e){ console.error('render() estación '+(est&&est.stationID)+':',e); }
   });
   pintarMarcadores();
 
-  // Heatmap interpolado — nos ahorramos el cálculo entero (turf.interpolate
-  // es lo más caro con diferencia, bastante más de los ~200ms originales
-  // ahora que hay 170-180 estaciones en vez de las 90-100 de cuando se
-  // escribió ese cálculo) si la capa ni siquiera está activa, ya que el
-  // resultado no se usaría.
-  var validFeats = isR ? feats.filter(function(f){return f.properties.value>=0;}) : feats;
+  // Fondo de color interpolado: si la capa no está activa no se calcula.
+  var validFeats = isR ? feats.filter(function(f){return f.v>=0;}) : feats;
   if(heatActive && validFeats.length>2){
     // Diferido a la siguiente vuelta del bucle de eventos: antes este
     // cálculo se hacía aquí mismo, de forma síncrona, bloqueando el hilo
@@ -3157,28 +3221,7 @@ function render(){
     setTimeout(function(){
       if(_marcParam!==pCapturado) return;
       try{
-        var c=turf.featureCollection(validFeats);
-        var weight=pRender==='temp'?2:esParamRiesgo(pRender)?6:4;
-        // Celda de rejilla más grande que el original (2.5-3km, luego
-        // 4-4.5km): con la zona cubierta ahora mucho más extensa
-        // (Almería-Albacete-Benidorm) y ~180 estaciones, 4-4.5km generaba
-        // unas 3.400 celdas — bastantes formas SVG para que, con el filtro
-        // de desenfoque de la capa (ver map.getPane('hp') más arriba),
-        // Safari/iOS las componga mucho peor que Chrome, hasta el punto de
-        // quedarse colgado para siempre al abrir el mapa (nov 2026). A
-        // 8-9km quedan ~850 celdas (una cuarta parte), sigue viéndose
-        // suave y es ~4x más rápido de calcular, además de mucho más
-        // barato de desenfocar.
-        var g=turf.interpolate(c,esParamRiesgo(pRender)?9:8,
-          {gridType:'square',property:'value',units:'kilometers',weight:weight});
-        var cl=turf.featureCollection(g.features.filter(function(f){
-          return f.properties.value!=null&&!isNaN(f.properties.value);
-        }));
-        HL=L.geoJSON(cl,{pane:'hp',style:function(f){
-          var v=f.properties.value;
-          if(esParamRiesgo(pRender)) v=Math.min(3,Math.max(0,Math.round(v)));
-          return{fillColor:col(v,pRender),fillOpacity:window.HO,stroke:false};
-        }});
+        HL=capaFondo(validFeats,pRender);
         hLG.clearLayers();
         hLG.addLayer(HL);
       }catch(e){console.error('Heatmap:',e);}
@@ -3193,7 +3236,7 @@ var activeData=historyData;   // alias de historyData (lo usan getPrecipVentana/
 
 document.getElementById('op').addEventListener('input', function(){
   window.HO = parseFloat(this.value);
-  if(HL) HL.setStyle({fillOpacity: window.HO});
+  if(HL) HL.setOpacity(window.HO);
 });
 
 // Histórico de riesgo por día (historial_riesgo.json): lo pide, bajo
