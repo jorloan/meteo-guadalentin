@@ -283,8 +283,10 @@ function crearDom() {
     @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem;order:2;flex:1 1 calc(100% - 180px);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       #r3d .r3-volver{margin-right:auto} #r3d .r3-bar>button:not(.r3-volver){order:3}
       #r3d .r3-tl{flex-wrap:wrap} #r3d .r3-tl input{order:5;flex:1 0 100%} #r3d .r3-hora{margin-left:auto}
-      #r3d .r3-pad{bottom:calc(170px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(290px + env(safe-area-inset-bottom));right:12px;left:auto}
-      #r3d.con-temp .r3-pad{bottom:calc(220px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(340px + env(safe-area-inset-bottom));left:12px}}
+      #r3d .r3-pad{bottom:calc(170px + env(safe-area-inset-bottom))}
+      #r3d.con-temp .r3-pad{bottom:calc(220px + env(safe-area-inset-bottom))}}
+    /* En el móvil (también tumbado) el recuadro de datos a pie tapaba la vista: no se enseña */
+    @media (max-width:768px),(max-height:500px){#r3d.a-pie .r3-aqui{display:none}}
   </style>
   <canvas class="r3-num r3-lug"></canvas>
   <canvas class="r3-num r3-temps"></canvas>
