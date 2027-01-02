@@ -4105,10 +4105,10 @@ function mostrarVistaZona(){
 // "atrás" del navegador o del móvil vuelve a la anterior, y un enlace
 // con #pronostico abre directamente el pronóstico.
 var VISTAS=['mapa','zona','riesgos','pronostico','lluvia'];
-// En el móvil se abre en «Mi zona» (la respuesta directa para el
-// agricultor); en el ordenador, en el mapa. "#mapa" fuerza el mapa.
+// La web se abre siempre en el mapa, también en el móvil (hasta ene 2027
+// el móvil abría en «Mi zona»).
 function esMovil(){ return window.matchMedia('(max-width:768px)').matches; }
-function vistaInicio(){ return esMovil()?'zona':'mapa'; }
+function vistaInicio(){ return 'mapa'; }
 function vistaDeHash(){ var v=(location.hash||'').replace('#',''); return VISTAS.indexOf(v)>=0?v:vistaInicio(); }
 var vistaActual='mapa';
 function aplicarVista(v){
@@ -5090,7 +5090,7 @@ HTML_BASE = """<!DOCTYPE html>
   </div>
 </div>
 
-<!-- Pantalla completa: Mi zona (inicio en el móvil) -->
+<!-- Pantalla completa: Mi zona -->
 <div id="vz">
   <div id="vz-topbar">
     <button type="button" class="nav-btn nav-btn-claro" onclick="abrirNav()" title="Menú" aria-label="Menú">☰</button>
@@ -5113,8 +5113,8 @@ HTML_BASE = """<!DOCTYPE html>
 <!-- Pestañas de abajo (solo en el móvil) -->
 <nav id="tabs" aria-label="Secciones">
   <div class="tabs-logo" aria-hidden="true">🌿<b>METEO</b><small>Guadalentín</small></div>
-  <a href="#zona" class="tab" data-vista="zona" onclick="irA('zona');return false;"><span>📍</span>Mi zona</a>
   <a href="#mapa" class="tab" data-vista="mapa" onclick="irA('mapa');return false;"><span>🗺</span>Mapa</a>
+  <a href="#zona" class="tab" data-vista="zona" onclick="irA('zona');return false;"><span>📍</span>Mi zona</a>
   <a href="#riesgos" class="tab" data-vista="riesgos" onclick="irA('riesgos');return false;"><span>🌿</span>Riesgos</a>
   <a href="#pronostico" class="tab" data-vista="pronostico" onclick="irA('pronostico');return false;"><span>📈</span>Pronóstico</a>
   <a href="#lluvia" class="tab" data-vista="lluvia" onclick="irA('lluvia');return false;"><span>🌧</span>Lluvia</a>
@@ -5127,9 +5127,9 @@ HTML_BASE = """<!DOCTYPE html>
     <div><span class="lm">🌿 METEO</span><span class="ls">Guadalentín</span></div>
     <button type="button" id="nav-cerrar" onclick="cerrarNav()" aria-label="Cerrar">✕</button>
   </div>
+  <a href="#mapa" class="nav-op active" data-vista="mapa" onclick="irA('mapa');return false;">🗺<span>Mapa de estaciones<small>Datos meteorológicos en tiempo real</small></span></a>
   <a href="#zona" class="nav-op" data-vista="zona" onclick="irA('zona');return false;">📍<span>Mi zona<small>Avisos, tratar y tiempo en tu finca</small></span></a>
   <a href="#riesgos" class="nav-op" data-vista="riesgos" onclick="irA('riesgos');return false;">🌿<span>Riesgos agrícolas<small>Enfermedades y plagas por cultivo</small></span></a>
-  <a href="#mapa" class="nav-op active" data-vista="mapa" onclick="irA('mapa');return false;">🗺<span>Mapa de estaciones<small>Datos meteorológicos en tiempo real</small></span></a>
   <a href="#pronostico" class="nav-op" data-vista="pronostico" onclick="irA('pronostico');return false;">🔮<span>Pronóstico por población<small>Meteograma de varios días</small></span></a>
   <a href="#lluvia" class="nav-op" data-vista="lluvia" onclick="irA('lluvia');return false;">🌧<span>Lluvia prevista<small>Precipitación acumulada en la Región</small></span></a>
 </nav>
@@ -5181,7 +5181,7 @@ HTML_BASE = """<!DOCTYPE html>
   programar();
 })();
 </script>
-<script src="/viento_capa.js?v=1"></script>
+<script src="/viento_capa.js?v=2"></script>
 <script>
 /* Radar 3D (radar3d.js, three.js empaquetado): solo se descarga al pulsar «🧊 3D» */
 function abrirRadar3D(){

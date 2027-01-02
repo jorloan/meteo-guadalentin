@@ -21,28 +21,46 @@
     return !!s && s.value === 'wind' && (typeof vistaActual === 'undefined' || vistaActual === 'mapa');
   }
 
-  /* ---- Flechas (medido). winddir es de donde VIENE: se gira 180 grados ---- */
+  /* ---- Flechas (medido). winddir es de donde VIENE: se gira 180 grados ----
+     Una flecha por burbuja, no por estación: con viento fuerte, las de todas
+     las estaciones agrupadas se amontonaban y tapaban el mapa. En un grupo
+     manda la de racha más alta (el número de la burbuja) que mida dirección. */
+  function burbujas() {
+    var z = map.getZoom();
+    if (z >= AGR_ZOOM_MAX) return _marcadores.map(function (m) { return [m]; });
+    var celdas = {};
+    _marcadores.forEach(function (m) {   // misma rejilla que pintarMarcadores()
+      var pt = map.project([m.lat, m.lon], z), k = Math.floor(pt.x / AGR_PX) + '_' + Math.floor(pt.y / AGR_PX);
+      (celdas[k] = celdas[k] || []).push(m);
+    });
+    return Object.keys(celdas).map(function (k) { return celdas[k]; });
+  }
   function pintaFlechas() {
     flechas.clearLayers();
     var snap = historyData[historyData.length - 1];
-    if (!verFlechas || !activo() || !snap) return;
+    if (!verFlechas || !activo() || !snap || _marcParam !== 'wind') return;
+    var rumbo = {};
     (snap.stations || []).forEach(function (e) {
+      if (e && e.winddir != null && !fuenteOculta(e.stationID) && !esEstiado(e)) rumbo[e.lat + ',' + e.lon] = Number(e.winddir);
+    });
+    burbujas().forEach(function (g) {
       try {
-        if (e.lat == null || e.lon == null || e.winddir == null) return;
-        if (fuenteOculta(e.stationID) || esEstiado(e)) return;
-        var v = raw(e, 'wind', snap.timestamp);
-        if (v == null || v < 1) return;
-        var largo = Math.min(46, 10 + v * 1.5), an = Math.min(8, 2 + v * 0.22), cab = 7 + an * 1.3;
-        var c = col(v, 'wind'), y0 = 47, y1 = y0 - largo;
-        var d = 'M60,' + y0 + ' L60,' + (y1 + cab - 1);
-        var p = 'M60,' + y1 + ' L' + (60 + cab * 0.7) + ',' + (y1 + cab) + ' L' + (60 - cab * 0.7) + ',' + (y1 + cab) + ' Z';
-        var svg = '<svg width="120" height="120" viewBox="0 0 120 120" style="overflow:visible;transform:rotate('
-          + ((Number(e.winddir) + 180) % 360) + 'deg)">'
-          + '<path d="' + d + '" stroke="#111" stroke-width="' + (an + 2) + '" fill="none"/>'
-          + '<path d="' + p + '" fill="#111" stroke="#111" stroke-width="2.5"/>'
-          + '<path d="' + d + '" stroke="' + c + '" stroke-width="' + an + '" fill="none"/>'
-          + '<path d="' + p + '" fill="' + c + '"/></svg>';
-        L.marker([e.lat, e.lon], {
+        var lat = 0, lon = 0, top = null;
+        g.forEach(function (m) {
+          lat += m.lat / g.length;
+          lon += m.lon / g.length;
+          if (isFinite(rumbo[m.lat + ',' + m.lon]) && (!top || m.v > top.v)) top = m;
+        });
+        if (!top || !(top.v >= 1)) return;
+        // La fuerza se nota sobre todo en el color; el tamaño crece poco y con tope.
+        var v = Math.min(top.v, 60), an = 1.5 + v * 0.02, cab = 4.5 + v * 0.035;
+        var y0 = 60 - (g.length > 1 ? 20 : 15), y1 = y0 - (9 + v * 0.22);
+        var d = 'M60,' + y0 + ' V' + y1 + ' M' + (60 - cab) + ',' + (y1 + cab) + ' L60,' + y1 + ' L' + (60 + cab) + ',' + (y1 + cab);
+        var svg = '<svg width="120" height="120" viewBox="0 0 120 120" fill="none" stroke-linecap="round" stroke-linejoin="round"'
+          + ' style="overflow:visible;opacity:.8;transform:rotate(' + ((rumbo[top.lat + ',' + top.lon] + 180) % 360) + 'deg)">'
+          + '<path d="' + d + '" stroke="#1e293b" stroke-width="' + (an + 1.6) + '"/>'
+          + '<path d="' + d + '" stroke="' + col(top.v, 'wind') + '" stroke-width="' + an + '"/></svg>';
+        L.marker([lat, lon], {
           interactive: false, keyboard: false, zIndexOffset: -1000,
           icon: L.divIcon({ className: 'viento-flecha', html: svg, iconSize: [120, 120], iconAnchor: [60, 60] })
         }).addTo(flechas);
@@ -124,8 +142,8 @@
     cx.fillStyle = 'rgba(0,0,0,0.92)';
     cx.fillRect(0, 0, cv.width, cv.height);
     cx.globalCompositeOperation = 'source-over';
-    cx.lineWidth = 1.6;
-    cx.strokeStyle = 'rgba(15,23,42,0.7)';
+    cx.lineWidth = 1.1;
+    cx.strokeStyle = 'rgba(15,23,42,0.5)';
     cx.beginPath();
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i];
@@ -202,6 +220,7 @@
     return r;
   };
   map.on('movestart zoomstart', function () { cx.clearRect(0, 0, cv.width, cv.height); parts = []; });
+  map.on('zoomend', pintaFlechas);   // las burbujas se reagrupan con el zoom
   map.on('moveend resize', function () { if (activo()) { reinicia(); pideRejilla(); } });
   /* cambiar de pantalla no siempre pasa por render() */
   setInterval(function () { if (activo() !== estaba) refresca(); }, 700);
