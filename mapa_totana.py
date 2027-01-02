@@ -1772,7 +1772,7 @@ function debounce(fn,ms){
 function mostrarVistaPronostico(){
   document.getElementById('vp').classList.add('open');
   actualizarPronBtn('poblacion');
-  if(!pronData){
+  if(!pronData||pronDeOtroDia()){
     // La última población consultada o, si nunca se ha buscado ninguna,
     // el sitio elegido en «Mi zona».
     var ultima=cargarUltimaPoblacion(), z=zonaActual();
@@ -1864,7 +1864,7 @@ var DIAS_LARGO=['domingo','lunes','martes','miércoles','jueves','viernes','sáb
 var MG_VARS='temperature_2m,apparent_temperature,precipitation,precipitation_probability,'
   +'cloud_cover_low,cloud_cover_mid,cloud_cover_high,weather_code,wind_speed_10m,'
   +'wind_gusts_10m,wind_direction_10m,relative_humidity_2m,et0_fao_evapotranspiration,is_day';
-var MG_PLAZOS=[3,7,14];
+var MG_PLAZOS=[1,3,7,14];   // 1 = «Hoy», de medianoche a medianoche
 var pronDias=(function(){
   var def=esMovil()?3:7;   // en el móvil caben 3 días sin deslizar
   try{ var v=+localStorage.getItem('meteo_pron_dias'); return MG_PLAZOS.indexOf(v)>=0?v:def; }catch(e){ return def; }
@@ -1894,7 +1894,7 @@ function cargarPronostico(loc,sub){
   ]).then(function(r){
     var d=r[0];
     if(!d||!d.hourly||!d.hourly.time) throw new Error((d&&d.reason)||'sin datos');
-    pronData={loc:loc,sub:sub,h:d.hourly,elev:d.elevation,mod:(r[1]&&r[1].hourly)||null};
+    pronData={loc:loc,sub:sub,h:d.hourly,elev:d.elevation,desfase:d.utc_offset_seconds,mod:(r[1]&&r[1].hourly)||null};
     renderPronostico();
   }).catch(function(e){
     pintarVistaPronostico('<div style="text-align:center;color:#999;font-size:13px;line-height:1.7;padding:60px 10px;">'
@@ -1940,22 +1940,37 @@ function mgPulverizar(h,i){
 var MG_PULV_COL=['#4ade80','#facc15','#ef4444'];
 var MG_PULV_TXT=['Adecuado','Regular','Inadecuado'];
 
+// La web puede quedarse abierta de un día para otro: los datos descargados
+// ayer empiezan ayer, y «Hoy» enseñaría el día equivocado. Hora del sitio.
+function pronDeOtroDia(){
+  var hoy=new Date(Date.now()+(pronData.desfase||0)*1000).toISOString().slice(0,10);
+  return pronData.h.time[0].slice(0,10)!==hoy;
+}
+
 function renderPronostico(dias){
   if(!pronData) return;
-  if(dias){ pronDias=dias; try{ localStorage.setItem('meteo_pron_dias',dias); }catch(e){} }
+  if(dias){
+    pronDias=dias; try{ localStorage.setItem('meteo_pron_dias',dias); }catch(e){}
+    if(pronDeOtroDia()){ seleccionarPoblacion(pronData.loc); return; }
+  }
   var loc=pronData.loc, h=pronData.h, mod=pronData.mod;
   var n=Math.min(pronDias*24, h.time.length);
 
   // ── Geometría común: todos los paneles comparten el eje X ──
   var mL=40, mR=40, pxh;
+  var cont=document.getElementById('vp-contenido');
   if(esMovil()){
     // En el móvil, el ancho de la pantalla; si no cabe a 3 px por hora, se desliza.
-    var cont=document.getElementById('vp-contenido'), disp=(cont?cont.clientWidth:360)-24;
+    var disp=(cont?cont.clientWidth:360)-24;
     pxh=Math.max(3,(disp-mL-mR)/n);
+  } else if(pronDias===1){
+    // Hoy: las 24 h llenan el recuadro (como mucho 980 px, el ancho de #vp-inner).
+    pxh=(Math.min(980,(cont?cont.clientWidth:980)-40)-2-mL-mR)/n;
   } else pxh=pronDias<=3?10:(pronDias<=7?5:3.4);
   var W=Math.round(mL+mR+n*pxh);
   function X(i){ return mL+i*pxh; }
   var conHoras=pxh*6>=22;   // sitio para 06 12 18 bajo cada día
+  var cadaEje=pronDias===1?3:6;   // en «Hoy» caben las horas de 3 en 3
 
   // Índice de la hora actual (línea discontinua "ahora")
   var ahoraTs=Date.now(), iAhora=-1;
@@ -1977,7 +1992,7 @@ function renderPronostico(dias){
     for(var i=0;i<=n;i++){
       var hh=i<n?+h.time[i].slice(11,13):0;
       if(hh===0) s+='<line x1="'+X(i)+'" y1="'+top+'" x2="'+X(i)+'" y2="'+(top+alto)+'" stroke="#94a3b8" stroke-width="1"/>';
-      else if(hh%6===0&&conHoras) s+='<line x1="'+X(i)+'" y1="'+top+'" x2="'+X(i)+'" y2="'+(top+alto)+'" stroke="#e2e8f0" stroke-width="0.7"/>';
+      else if(hh%cadaEje===0&&conHoras) s+='<line x1="'+X(i)+'" y1="'+top+'" x2="'+X(i)+'" y2="'+(top+alto)+'" stroke="#e2e8f0" stroke-width="0.7"/>';
     }
     if(iAhora>=0) s+='<line x1="'+X(iAhora+0.5)+'" y1="'+top+'" x2="'+X(iAhora+0.5)+'" y2="'+(top+alto)+'" stroke="#0f172a" stroke-width="1.2" stroke-dasharray="4,3"/>';
     return s;
@@ -1989,7 +2004,7 @@ function renderPronostico(dias){
       if(hh===0&&!conHoras){
         var d=new Date(h.time[i].slice(0,10)+'T00:00:00');
         s+='<text x="'+X(i+12)+'" y="'+y+'" font-size="10" fill="#475569" text-anchor="middle">'+DIAS_SEM[d.getDay()]+'</text>';
-      } else if(conHoras&&hh%6===0&&hh>0){
+      } else if(conHoras&&hh%cadaEje===0&&hh>0){
         s+='<text x="'+X(i)+'" y="'+y+'" font-size="10" fill="#475569" text-anchor="middle">'+(hh<10?'0':'')+hh+'</text>';
       }
     }
@@ -2066,10 +2081,12 @@ function renderPronostico(dias){
       s+='<path d="'+d+'" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linejoin="round"/>';
     }
     // Máxima y mínima de cada día sobre la curva
+    var extremos=[];
     dias_.forEach(function(dd){
       var iMx=-1,iMn=-1;
       for(var i=dd.i0;i<=dd.i1;i++){ if(T[i]==null) continue; if(iMx<0||T[i]>T[iMx]) iMx=i; if(iMn<0||T[i]<T[iMn]) iMn=i; }
       if(iMx<0||dd.i1-dd.i0<12) return;
+      extremos.push(iMx,iMn);
       s+='<text x="'+X(iMx+0.5)+'" y="'+(Y(T[iMx])-7)+'" font-size="11" font-weight="800" fill="#7f1d1d" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="3">'+Math.round(T[iMx])+'</text>';
       s+='<text x="'+X(iMn+0.5)+'" y="'+(Y(T[iMn])+15)+'" font-size="11" font-weight="800" fill="#1e3a8a" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="3">'+Math.round(T[iMn])+'</text>';
     });
@@ -2078,6 +2095,9 @@ function renderPronostico(dias){
     for(var i=1;i<n;i+=cada){
       var ic=mgIcono(h.weather_code[i],h.is_day?h.is_day[i]:1); if(!ic||T[i]==null) continue;
       s+='<text x="'+X(i+0.5)+'" y="'+Math.max(cab+12,Y(T[i])-20)+'" font-size="'+(pxh>=5?14:11)+'" text-anchor="middle">'+ic+'</text>';
+      // En «Hoy» hay sitio para la temperatura de esa hora, salvo junto a la máxima o la mínima
+      if(pronDias===1&&!extremos.some(function(e){ return Math.abs(e-i)<2; }))
+        s+='<text x="'+X(i+0.5)+'" y="'+(Y(T[i])+15)+'" font-size="10.5" font-weight="600" fill="#475569" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="3">'+Math.round(T[i])+'</text>';
     }
     s+=marco(cab,alto)+ejeX(cab+alto+13);
     paneles+=panel('temp','🌡 Temperatura (°C)',AH,s);
@@ -2223,7 +2243,7 @@ function renderPronostico(dias){
     +Math.abs(loc.latitude).toFixed(2)+'°'+(loc.latitude>=0?'N':'S')+', '+Math.abs(loc.longitude).toFixed(2)+'°'+(loc.longitude>=0?'E':'O')
     +(pronData.elev!=null?' ('+Math.round(pronData.elev)+' m)':'')+'</div></div>'
     +'<div class="mg-plazos">'+MG_PLAZOS.map(function(d){
-      return '<button type="button" class="fc-tab'+(d===pronDias?' active':'')+'" onclick="renderPronostico('+d+')">'+d+' días</button>';
+      return '<button type="button" class="fc-tab'+(d===pronDias?' active':'')+'" onclick="renderPronostico('+d+')">'+(d===1?'Hoy':d+' días')+'</button>';
     }).join('')+'</div></div>'
     +'<div class="mg-ayuda">Pasa el dedo o el ratón por el gráfico para ver los datos de cada hora'+(W>((document.getElementById('vp-contenido')||{}).clientWidth||9999)?' y deslízalo de lado para ver más días':'')+'. La franja clara es de día y la línea discontinua, la hora actual. Toca un título para plegar o abrir su gráfico.</div>'
     +'<div class="mg-caja"><div class="mg-scroll"><div class="mg-inner" id="mg-inner" style="width:'+W+'px">'
