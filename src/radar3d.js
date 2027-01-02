@@ -35,7 +35,7 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Color, Fog, HemisphereLight, DirectionalLight,
   PlaneGeometry, MeshLambertMaterial, Mesh, BufferGeometry, BufferAttribute, ShaderMaterial,
-  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, Vector2, Vector3, MOUSE, TOUCH,
+  LineSegments, CanvasTexture, SRGBColorSpace, Sprite, SpriteMaterial, DoubleSide, AdditiveBlending, BackSide, SphereGeometry, Vector2, Vector3, MOUSE, TOUCH,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { crearViento, prepararDatos, rumbo, ESCALA_VIENTO } from './viento3d.js';
@@ -213,7 +213,10 @@ let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim 
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
 const teclas = new Set(), botones = new Set();
-const FONDO_ALTO = new Color(0x0b1220), FONDO_LLUVIA = new Color(0x3b4656), FONDO_SECO = new Color(0x7d93ad);
+// Cielo: color en el horizonte (también el de la niebla, para que el terreno lejano se funda con él) y en lo alto
+const HORIZONTE = new Color(0xb3cbe0), CENIT = new Color(0x2f6fb5);
+const HORIZONTE_LLUVIA = new Color(0x56616f), CENIT_LLUVIA = new Color(0x343d4a);
+let cielo = null;
 // Página de prueba fuera de la web: los tiles se leen de meteoguadalentin.com (GitHub Pages da CORS)
 let BASE_DATOS = '', SIN_CERRAR = false;
 
@@ -408,14 +411,53 @@ for (const tipo of ['lluvia', 'nieve']) {
 const colorNube = (d, nieve) => TABLA_NUBE[nieve ? 'nieve' : 'lluvia'][Math.max(0, Math.min(85, Math.round(d) + 15))];
 
 /* ── Escena ─────────────────────────────────────────────────────── */
+// Cúpula centrada en la cámara: degradado del horizonte al cenit. Sin nubes a propósito,
+// para que no se confundan con las del radar.
+function crearCielo() {
+  cielo = new Mesh(new SphereGeometry(10, 32, 16), new ShaderMaterial({
+    side: BackSide, depthTest: false, depthWrite: false, fog: false,
+    uniforms: { uHor: { value: new Color() }, uCen: { value: new Color() }, uBorde: { value: 0 } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    // El ruido de ±medio nivel evita las bandas del degradado
+    fragmentShader: `uniform vec3 uHor, uCen; uniform float uBorde; varying vec3 vDir;
+      void main(){
+        float h = max(0.0, normalize(vDir).y - uBorde);
+        gl_FragColor = vec4(mix(uHor, uCen, 1.0 - exp(-h * 5.0)), 1.0);
+        #include <colorspace_fragment>
+        gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+      }`,
+  }));
+  cielo.renderOrder = -1000; cielo.frustumCulled = false;
+  escena.add(cielo);
+  pintarCielo(0);
+}
+// Desde el aire la cámara mira hacia abajo y el horizonte real queda fuera de la pantalla:
+// el degradado empieza donde acaba el mapa en la dirección en que se mira. La niebla se
+// aleja con la cámara, para que el mapa no se blanquee al alejarse.
+function cieloAereo() {
+  const c = camara.position, o = controles.target, d = c.distanceTo(o);
+  const dx = o.x - c.x, dz = o.z - c.z, h = Math.hypot(dx, dz) || 1, ux = dx / h, uz = dz / h;
+  const sx = ux > 0 ? (xDe(LON_MAX) - o.x) / ux : ux < 0 ? (xDe(LON_MIN) - o.x) / ux : Infinity;
+  const sz = uz > 0 ? (zDe(LAT_MIN) - o.z) / uz : uz < 0 ? (zDe(LAT_MAX) - o.z) / uz : Infinity;
+  const lejos = h + Math.max(0, Math.min(sx, sz));   // distancia horizontal al borde del mapa
+  cielo.material.uniforms.uBorde.value = Math.min(0, -c.y / Math.hypot(lejos, c.y));
+  escena.fog.near = Math.max(180, d * 1.2); escena.fog.far = Math.max(450, d * 3);
+}
+// cubierto: 0 = despejado, 1 = bajo lluvia fuerte
+function pintarCielo(cubierto) {
+  const u = cielo.material.uniforms;
+  u.uHor.value.copy(HORIZONTE).lerp(HORIZONTE_LLUVIA, cubierto);
+  u.uCen.value.copy(CENIT).lerp(CENIT_LLUVIA, cubierto);
+  escena.fog.color.copy(u.uHor.value);
+}
 function crearEscena() {
   renderer = new WebGLRenderer({ antialias: !MOVIL, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, MOVIL ? 1.5 : 2));
   renderer.outputColorSpace = SRGBColorSpace;
   raiz.insertBefore(renderer.domElement, raiz.firstChild);
   escena = new Scene();
-  escena.background = FONDO_ALTO.clone();
-  escena.fog = new Fog(0x0b1220, 260, 520);
+  escena.fog = new Fog(0, 180, 450);
+  crearCielo();
   camara = new PerspectiveCamera(50, 1, 0.5, 2000);
   camara.rotation.order = 'YXZ';
   controles = new OrbitControls(camara, renderer.domElement);
@@ -719,8 +761,7 @@ function alternarPie() {
     camara.near = 0.01; camara.far = 600; camara.fov = 65;
   } else {
     camara.near = 0.5; camara.far = 2000; camara.fov = 50;
-    escena.fog.color.set(0x0b1220); escena.fog.near = 260; escena.fog.far = 520;
-    escena.background.copy(FONDO_ALTO);
+    pintarCielo(0);
     const p = camara.position;
     controles.target.set(p.x, 4, p.z);
     camara.position.set(p.x - 20, 70, p.z + 90);
@@ -790,9 +831,8 @@ function moverAPie(dt) {
   matCerca.uniforms.uNieve.value = e.nieve ? 1 : 0;
   matCerca.uniforms.uLargo.value = 0.04 + Math.min(0.08, r * 0.003);
   const cubierto = e.d >= DBZ_MIN ? Math.min(1, (e.d - DBZ_MIN) / 35) : 0;
-  const cielo = FONDO_SECO.clone().lerp(FONDO_LLUVIA, cubierto);
-  escena.background.copy(cielo);
-  escena.fog.color.copy(cielo);
+  pintarCielo(cubierto);
+  cielo.material.uniforms.uBorde.value = 0;
   escena.fog.near = 0.5;
   escena.fog.far = bajoNube ? 140 - 120 * Math.min(1, Math.sqrt(r / 40)) : 300;
   const aqui = raiz.querySelector('.r3-aqui');
@@ -1235,7 +1275,7 @@ function bucle(t) {
   const s = (t - t0) / 1000;
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
-  if (aPie) moverAPie(dt); else moverAerea(dt);
+  if (aPie) moverAPie(dt); else { moverAerea(dt); cieloAereo(); }
   renderer.getDrawingBufferSize(tamBuf);
   const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
   if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
@@ -1254,6 +1294,7 @@ function bucle(t) {
     }
   visibilidadEtiquetas();
   if (aPie) dibujarCarteles(t); else dibujarLugares(t);
+  cielo.position.copy(camara.position);
   renderer.render(escena, camara);
 }
 
