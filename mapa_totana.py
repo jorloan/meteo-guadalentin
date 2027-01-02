@@ -998,6 +998,16 @@ L.control.zoom({position:'bottomleft'}).addTo(map);
 // el borde de la pantalla ("Leaflet | © Goog…"). Sigue acreditando el
 // mapa base (© Google/Esri/OSM, ya puesto en cada tileLayer).
 map.attributionControl.setPrefix(false);
+// Marca de norte: este mapa no se gira, el norte siempre está arriba. Solo
+// informa (no es un botón); en el 3D la brújula sí reorienta la vista.
+var norteCtl=L.control({position:'bottomright'});
+norteCtl.onAdd=function(){
+  var d=L.DomUtil.create('div','marca-norte');
+  d.setAttribute('role','img'); d.setAttribute('aria-label','Norte arriba');
+  d.innerHTML='<svg width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><path d="M17 12 L21.5 22 L17 19.8 L12.5 22 Z" fill="#ef4444" stroke="#fff" stroke-width="1" stroke-linejoin="round"/><text x="17" y="9.5" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">N</text></svg>';
+  return d;
+};
+norteCtl.addTo(map);
 map.createPane('hp');
 map.getPane('hp').style.zIndex=390;
 
@@ -4599,6 +4609,8 @@ HTML_BASE = """<!DOCTYPE html>
       border:1px solid rgba(255,255,255,0.09)!important;
       border-radius:12px!important;color:#e6edf3!important;
     }
+    .marca-norte{width:34px;height:34px;border-radius:50%;background:rgba(13,17,23,.6);display:flex;align-items:center;
+      justify-content:center;pointer-events:none!important}
     .leaflet-control-layers-toggle{background-color:rgba(13,17,23,0.85)!important}
     .leaflet-control-layers-expanded{padding:8px 12px!important}
     .leaflet-control-layers label{color:#cbd5e1!important;font-size:.8rem}
@@ -5236,7 +5248,7 @@ HTML_BASE = """<!DOCTYPE html>
 function abrirRadar3D(){
   var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
   var bm=document.querySelector('#btn-3d-movil .ci'); if(bm) bm.textContent='⏳';
-  import('/radar3d.js?v=8').then(function(m){ m.abrir(); })
+  import('/radar3d.js?v=9').then(function(m){ m.abrir(); })
     .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
     .then(function(){ if(b) b.textContent='🧊 3D'; if(bm) bm.textContent='🧊'; });
 }

@@ -212,6 +212,7 @@ let raiz = null, renderer, escena, camara, controles, suelo, nube, gotas, matGot
 let frames = [], idxFrame = 0, reproduciendo = false, temporizador = null, anim = null, t0 = 0, tPrev = 0, cacheFrames = new Map();
 let abierta = false, campoActual = null;
 let aPie = false, yaw = 0, pitch = 0, alturaOjo = 0.25;
+let haciaNorte = false;  // girando hacia el norte tras pulsar la brújula
 const teclas = new Set(), botones = new Set();
 const FONDO_ALTO = new Color(0x0b1220), FONDO_LLUVIA = new Color(0x3b4656), FONDO_SECO = new Color(0x7d93ad);
 // Página de prueba fuera de la web: los tiles se leen de meteoguadalentin.com (GitHub Pages da CORS)
@@ -273,9 +274,11 @@ function crearDom() {
     #r3d .r3-cruz{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:none;opacity:.85;
       background:linear-gradient(#fff,#fff) 50% 50%/2px 22px no-repeat,linear-gradient(#fff,#fff) 50% 50%/22px 2px no-repeat;
       filter:drop-shadow(0 0 2px #0b1220) drop-shadow(0 0 1px #0b1220)}
-    #r3d .r3-giro{position:absolute;right:12px;top:calc(50% - 50px);display:flex;flex-direction:column;gap:6px}
+    #r3d .r3-giro{position:absolute;right:12px;top:calc(50% - 100px);display:flex;flex-direction:column;gap:6px}
     #r3d .r3-giro button{width:44px;height:44px;font-size:1.25rem;padding:0;background:rgba(11,18,32,.55)}
-    #r3d.a-pie .r3-cruz,#r3d.a-pie .r3-giro{display:none}
+    #r3d .r3-giro .r3-norte{display:flex;align-items:center;justify-content:center}
+    #r3d .r3-norte svg{display:block;pointer-events:none}
+    #r3d.a-pie .r3-cruz,#r3d.a-pie .r3-giro [data-m]{display:none}
     #r3d .r3-pad button{font-size:1.25rem;padding:0;min-height:52px;background:rgba(11,18,32,.55)}
     #r3d .r3-aqui{position:absolute;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
       background:#0b1220cc;padding:6px 10px;border-radius:8px;font-size:.8rem;line-height:1.4}
@@ -304,6 +307,9 @@ function crearDom() {
   <div class="r3-est" hidden><button type="button" data-a="cerrar-est" title="Cerrar">✕</button><div class="r3-est-txt"></div></div>
   <div class="r3-cruz" title="Aquí bajas con «A pie»"></div>
   <div class="r3-giro">
+    <button type="button" class="r3-norte" data-a="norte" title="Orientar al norte" aria-label="Orientar al norte"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+      <path d="M17 12 L21.5 22 L17 19.8 L12.5 22 Z" fill="#ef4444" stroke="#fff" stroke-width="1" stroke-linejoin="round"/>
+      <text x="17" y="9.5" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">N</text></svg></button>
     <button type="button" data-m="girai" title="Girar la vista a la izquierda">⟲</button>
     <button type="button" data-m="girad" title="Girar la vista a la derecha">⟳</button>
   </div>
@@ -336,9 +342,9 @@ function crearDom() {
       <span class="r3-mas">Los números son medidas; el color entre ellos es una estimación, y sin estaciones cerca no se pinta. Relieve exagerado ×${EXAG_RELIEVE}.</span></div>
     <div class="r3-ley r3-ley-alto">Nube más alta y de color más intenso cuanto más fuerte es la precipitación; gris translúcido: ecos débiles.
       Las gotas caen donde llueve<span class="r3-mas">, más cuanto más intensa es la lluvia. Relieve exagerado ×${EXAG_RELIEVE}.
-      Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
+      Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, la brújula para volver al norte, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-viento" style="display:none">Las estelas siguen el viento medido por las estaciones (solo cerca de ellas); las flechas son cada estación,
-      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, rueda para acercar; «A pie» baja en la cruz</span>.</div>
+      tócalas para ver sus datos<span class="r3-mas">. Relieve exagerado ×${EXAG_RELIEVE}. Arrastra para moverte, ⟲ ⟳ o botón derecho para girar, la brújula para volver al norte, rueda para acercar; «A pie» baja en la cruz</span>.</div>
     <div class="r3-ley r3-ley-pie" style="display:none">A pie: arrastra para mirar alrededor y muévete con las flechas<span class="r3-mas"> (o W A S D, Q/E para bajar y subir; Mayúsculas para ir más rápido). Los carteles salen de su sitio en el suelo: más grandes, más cerca; tenues, detrás de una montaña</span>.</div>
     <div class="r3-ley r3-cred">Nombres: NGBE, CC BY 4.0 ign.es · Foto aérea: Esri</div>
   </div>`;
@@ -354,6 +360,7 @@ function crearDom() {
     else if (a === 'vista') { if (aPie) alternarPie(); vistaInicial(); }
     else if (a === 'play') alternarPlay();
     else if (a === 'pie') alternarPie();
+    else if (a === 'norte') haciaNorte = true;
     else if (e.target.closest('[data-modo]')) aplicarModo(e.target.closest('[data-modo]').dataset.modo);
     else if (e.target.closest('[data-h]')) aplicarVentana(+e.target.closest('[data-h]').dataset.h);
     else if (e.target.closest('[data-estilo]')) aplicarEstilo(e.target.closest('[data-estilo]').dataset.estilo);
@@ -461,6 +468,7 @@ function crearEscena() {
   // Mirar arrastrando (solo a pie; desde arriba manda OrbitControls)
   let arrastre = null;
   const lienzo = renderer.domElement;
+  lienzo.addEventListener('pointerdown', () => { haciaNorte = false; });  // quien toca el mapa, manda
   lienzo.addEventListener('pointerdown', e => { if (aPie) { arrastre = { x: e.clientX, y: e.clientY }; lienzo.setPointerCapture(e.pointerId); } });
   lienzo.addEventListener('pointermove', e => {
     if (!aPie || !arrastre) return;
@@ -685,6 +693,7 @@ function ajustar() {
   camara.aspect = w / h; camara.updateProjectionMatrix();
 }
 function vistaInicial() {
+  haciaNorte = false;
   controles.target.set(0, 4, 0);
   camara.position.set(-25, MOVIL ? 120 : 95, 140);
   controles.update();
@@ -705,7 +714,7 @@ function alternarPie() {
   ponerLeyendas();
   controles.enabled = !aPie;
   gotasCerca.visible = aPie;
-  botones.clear();
+  botones.clear(); haciaNorte = false;
   if (aPie) {
     // Se baja donde mira la vista aérea, y mirando en la misma dirección
     const t = controles.target;
@@ -737,15 +746,38 @@ function ecoEn(x, z) {
   return { d: campoActual.campo[k], nieve: !!campoActual.nieve[k], k };
 }
 
+/* ── Brújula ────────────────────────────────────────────────────── */
+// Rumbo de la vista en radianes: 0 mira al norte (-z), positivo hacia el oeste. Igual que «yaw» a pie
+function rumboVista() {
+  const a = aPie ? yaw : Math.atan2(camara.position.x - controles.target.x, camara.position.z - controles.target.z);
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+// Gira la cámara aérea alrededor del centro de la vista, sin cambiar altura ni distancia
+function girarAerea(a) {
+  const o = controles.target, c = camara.position, dx = c.x - o.x, dz = c.z - o.z;
+  c.x = o.x + dx * Math.cos(a) - dz * Math.sin(a); c.z = o.z + dx * Math.sin(a) + dz * Math.cos(a);
+}
+// Tras pulsar la brújula: giro suave por el camino más corto
+function girarAlNorte(dt) {
+  if (!haciaNorte) return;
+  const r = rumboVista(), fin = Math.abs(r) < 0.003, a = fin ? r : r * (1 - Math.exp(-dt * 7));
+  if (aPie) yaw = r - a; else girarAerea(a);
+  if (fin) haciaNorte = false;
+}
+let agujaPintada = null;
+function pintarBrujula() {
+  const g = Math.round(rumboVista() * 1800 / Math.PI) / 10;
+  if (g === agujaPintada) return;
+  agujaPintada = g;
+  raiz.querySelector('.r3-norte svg').style.transform = 'rotate(' + g + 'deg)';
+}
+
 // Vista aérea: el centro de giro va pegado al terreno, no se sale del mapa y la
 // cámara no se mete bajo una montaña
 function moverAerea(dt) {
   const o = controles.target, c = camara.position;
   const giro = (botones.has('girai') ? 1 : 0) - (botones.has('girad') ? 1 : 0);
-  if (giro) {
-    const a = giro * 1.1 * dt, dx = c.x - o.x, dz = c.z - o.z;
-    c.x = o.x + dx * Math.cos(a) - dz * Math.sin(a); c.z = o.z + dx * Math.sin(a) + dz * Math.cos(a);
-  }
+  if (giro) { haciaNorte = false; girarAerea(giro * 1.1 * dt); }
   // Flechas o WASD: desplazarse, más deprisa cuanto más lejos está la cámara
   const ade = (teclas.has('w') || teclas.has('arrowup') ? 1 : 0) - (teclas.has('s') || teclas.has('arrowdown') ? 1 : 0);
   const lat = (teclas.has('d') || teclas.has('arrowright') ? 1 : 0) - (teclas.has('a') || teclas.has('arrowleft') ? 1 : 0);
@@ -1233,7 +1265,9 @@ function bucle(t) {
   const s = (t - t0) / 1000;
   matGotas.uniforms.uT.value = s;
   matCerca.uniforms.uT.value = s;
+  girarAlNorte(dt);
   if (aPie) moverAPie(dt); else moverAerea(dt);
+  pintarBrujula();
   renderer.getDrawingBufferSize(tamBuf);
   const res = [tamBuf.x, tamBuf.y, renderer.getPixelRatio()], niebla = [escena.fog.near, escena.fog.far];
   if (aPie) viento.actualizar(dt, camara.position.x, camara.position.z, 2 + alturaOjo * 2, res, niebla);
