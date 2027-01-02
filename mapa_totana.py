@@ -943,7 +943,13 @@ var RL=['Sin riesgo','Riesgo bajo','Riesgo medio','Riesgo ALTO'];
 window.HO=0.35;
 
 // ── Mapa base ──────────────────────────────────────────────
-var terreno=L.tileLayer('http://{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}',
+// Google rotula también tiendas, bares y empresas. Este filtro apaga solo esa
+// categoría (s.t:33 = negocios; p.v:off = no dibujar) y deja pueblos, parajes,
+// ermitas, colegios, parques y estaciones. Va en todas las capas con rótulos.
+// No está documentado por Google: si dejara de hacer caso, volverían a verse
+// los comercios, pero el mapa seguiría cargando.
+var SIN_COMERCIOS='&apistyle=s.t%3A33%7Cp.v%3Aoff';
+var terreno=L.tileLayer('http://{s}.google.com/vt/lyrs=p&x={x}&y={y}&z={z}'+SIN_COMERCIOS,
   {maxZoom:20,subdomains:['mt0','mt1','mt2','mt3'],attribution:'© Google',className:'gmap'});
 // Fondo claro: CARTO pasó a exigir clave de API y estampa "API KEY
 // REQUIRED" sobre sus tiles, así que el gris claro sale de Esri (World
@@ -960,7 +966,7 @@ var ESRI_GRIS_ETIQ='https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/
 var GOOGLE_SUB=['mt0','mt1','mt2','mt3'];
 var GOOGLE_SAT='https://{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}';
 var GOOGLE_RELIEVE='https://{s}.google.com/vt/lyrs=t&x={x}&y={y}&z={z}';
-var GOOGLE_CALLES='https://{s}.google.com/vt/lyrs=h&x={x}&y={y}&z={z}';
+var GOOGLE_CALLES='https://{s}.google.com/vt/lyrs=h&x={x}&y={y}&z={z}'+SIN_COMERCIOS;
 
 // Si el fondo elegido deja de responder, se cae a OSM en vez de quedarse
 // el mapa en blanco. alCaer() permite al llamante seguir la pista de la
@@ -982,7 +988,7 @@ var claro=L.layerGroup([
   L.tileLayer(ESRI_GRIS_ETIQ,{maxNativeZoom:16,maxZoom:20})
 ]);
 var osm=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OSM'});
-var sat=L.tileLayer('http://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}',
+var sat=L.tileLayer('http://{s}.google.com/vt/lyrs=s,h&x={x}&y={y}&z={z}'+SIN_COMERCIOS,
   {maxZoom:20,subdomains:['mt0','mt1','mt2','mt3'],attribution:'© Google'});
 
 var map=L.map('map',{center:[37.76,-1.53],zoom:10,layers:[terreno],zoomControl:false});
