@@ -231,6 +231,8 @@ function crearDom() {
       padding:6px 10px;font-size:.85rem;cursor:pointer;min-height:34px;-webkit-user-select:none;user-select:none;touch-action:none}
     #r3d button:hover{background:rgba(255,255,255,.16)}
     #r3d button.on{background:rgba(59,130,246,.45);border-color:#60a5fa}
+    #r3d .r3-volver{background:#2563eb;border-color:#60a5fa;color:#fff;font-weight:700;font-size:.95rem;min-height:40px;padding:6px 14px}
+    #r3d .r3-volver:hover{background:#1d4ed8}
     #r3d .r3-pie{position:absolute;left:0;right:0;bottom:0;padding:8px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));
       background:linear-gradient(#0b122000,#0b1220ee);display:flex;flex-direction:column;gap:6px}
     #r3d .r3-tl{display:flex;align-items:center;gap:8px}
@@ -278,7 +280,8 @@ function crearDom() {
     #r3d .r3-aqui{position:absolute;left:12px;bottom:calc(120px + env(safe-area-inset-bottom));display:none;
       background:#0b1220cc;padding:6px 10px;border-radius:8px;font-size:.8rem;line-height:1.4}
     #r3d.a-pie .r3-aqui{display:block}
-    @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem}
+    @media (max-width:768px){#r3d .r3-txt{display:none} #r3d .r3-t{font-size:.85rem;order:2;flex:1 1 calc(100% - 180px);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #r3d .r3-volver{margin-right:auto} #r3d .r3-bar>button:not(.r3-volver){order:3}
       #r3d .r3-tl{flex-wrap:wrap} #r3d .r3-tl input{order:5;flex:1 0 100%} #r3d .r3-hora{margin-left:auto}
       #r3d .r3-pad{bottom:calc(170px + env(safe-area-inset-bottom))} #r3d .r3-aqui{bottom:calc(290px + env(safe-area-inset-bottom));right:12px;left:auto}
       #r3d.con-temp .r3-pad{bottom:calc(220px + env(safe-area-inset-bottom))} #r3d.con-temp .r3-aqui{bottom:calc(340px + env(safe-area-inset-bottom));left:12px}}
@@ -286,6 +289,7 @@ function crearDom() {
   <canvas class="r3-num r3-lug"></canvas>
   <canvas class="r3-num r3-temps"></canvas>
   <div class="r3-bar">
+    <button type="button" class="r3-volver" data-a="cerrar" title="Volver al mapa (Esc)">← Mapa</button>
     <span class="r3-t">🌧 Radar de lluvia 3D</span>
     <span class="r3-modo" role="group" aria-label="Qué ver">
       <button type="button" data-modo="lluvia" title="Solo el radar de lluvia (no descarga el viento)">🌧<span class="r3-txt"> Lluvia</span></button>
@@ -294,7 +298,6 @@ function crearDom() {
     </span>
     <button type="button" data-a="pie" title="Bajar al suelo donde está la cruz y moverse a pie">🚶 A pie</button>
     <button type="button" data-a="vista" title="Volver a la vista inicial">🎯<span class="r3-txt"> Centrar</span></button>
-    <button type="button" data-a="cerrar" title="Volver al mapa (Esc)">✕<span class="r3-txt"> Cerrar</span></button>
   </div>
   <div class="r3-msg">⏳ Cargando radar…</div>
   <div class="r3-aqui"></div>
@@ -1265,10 +1268,18 @@ export function abrir(opciones) {
   anim = requestAnimationFrame(bucle);
   document.addEventListener('keydown', alTeclado);
   document.addEventListener('keyup', alTeclado);
+  // El botón «atrás» del móvil o del navegador vuelve al mapa en vez de salir de la web
+  if (!SIN_CERRAR) {
+    try { history.pushState({ r3d: true }, ''); } catch (e) { /* sin historial: queda el botón */ }
+    window.addEventListener('popstate', alAtras);
+  }
 }
+function alAtras() { cerrar(); }
 export function cerrar() {
   if (!abierta || SIN_CERRAR) return;
   abierta = false;
+  window.removeEventListener('popstate', alAtras);
+  if (history.state && history.state.r3d) history.back();  // cerrado con el botón o Esc: quita la entrada añadida al abrir
   pararPlay();
   if (aPie) alternarPie();
   cancelAnimationFrame(anim);

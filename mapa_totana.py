@@ -5236,7 +5236,7 @@ HTML_BASE = """<!DOCTYPE html>
 function abrirRadar3D(){
   var b=document.getElementById('btn-radar3d'); if(b) b.textContent='⏳ 3D';
   var bm=document.querySelector('#btn-3d-movil .ci'); if(bm) bm.textContent='⏳';
-  import('/radar3d.js?v=7').then(function(m){ m.abrir(); })
+  import('/radar3d.js?v=8').then(function(m){ m.abrir(); })
     .catch(function(e){ console.error('radar3d:',e); alert('No se pudo abrir el radar 3D en este navegador.'); })
     .then(function(){ if(b) b.textContent='🧊 3D'; if(bm) bm.textContent='🧊'; });
 }
